@@ -2,11 +2,11 @@ Mitochondria turns your laptops, desktops and Android phone into one network for
 
 ## New in this release
 
-- **You can type and paste in the phone's terminal.** The sign-in screen kept its text field locked, and the keyboard covered it. The field now stays above the keyboard, there is a **Paste** button, tapping the terminal opens the keyboard, and Claude Code accepts a pasted code.
-- **Agents on other devices can edit files.** An agent may now change files in the workspace made for its job, and the changes come back for review. It still can't touch files outside it or run commands without permission.
-- **They ask for the rest.** When Claude Code on another device is refused something, the agent that sent it is told exactly what, can ask you, and carries on the same session with that permission.
-- **No more sitting and waiting.** Claude Code gets a job back at once and is woken when it finishes, with the new `mito wait`.
-- An agent's answer arrives as its answer again, not as raw output from newer Claude Code versions.
+- **Schedule tasks from the app.** Run a command or a coding agent later, once or on a repeat (every day, weekdays, every week, every few hours). On the phone it's **When** in a new job, with the list under Jobs → **Scheduled**. On the computer it's **New schedule** on the Schedules page.
+- **The phone's work comes back as a diff.** Agents in the phone's Linux box can now return their file changes for review, like agents on computers.
+- **Agents pick how to answer.** Asked to change something, an agent edits the files and they come back as one diff. Asked a question or for a review, it changes nothing and answers in its message.
+- **A computer in use takes jobs again.** A laptop with less than about 2 GB free was treated as having no room at all, so jobs and scheduled runs waited in the queue.
+- **Real logos in the phone app** for Claude Code, Codex, Gemini, OpenCode and Ubuntu.
 
 Update the app on the phone and on your computers to get all of these.
 

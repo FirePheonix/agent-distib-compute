@@ -1194,7 +1194,7 @@ dependencies = [
 
 [[package]]
 name = "mito"
-version = "0.1.11"
+version = "0.1.12"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -1213,7 +1213,7 @@ dependencies = [
 
 [[package]]
 name = "mito-coordinator"
-version = "0.1.11"
+version = "0.1.12"
 dependencies = [
  "anyhow",
  "axum",
@@ -1236,7 +1236,7 @@ dependencies = [
 
 [[package]]
 name = "mito-daemon"
-version = "0.1.11"
+version = "0.1.12"
 dependencies = [
  "anyhow",
  "axum",
@@ -1255,7 +1255,7 @@ dependencies = [
 
 [[package]]
 name = "mito-proto"
-version = "0.1.11"
+version = "0.1.12"
 dependencies = [
  "chrono",
  "serde",
@@ -1265,7 +1265,7 @@ dependencies = [
 
 [[package]]
 name = "mito-runtime"
-version = "0.1.11"
+version = "0.1.12"
 dependencies = [
  "anyhow",
  "mito-coordinator",
@@ -1280,7 +1280,7 @@ dependencies = [
 
 [[package]]
 name = "mito-worker"
-version = "0.1.11"
+version = "0.1.12"
 dependencies = [
  "anyhow",
  "base64 0.22.1",

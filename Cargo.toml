@@ -5,7 +5,7 @@ members = ["crates/mito-proto", "crates/mito-coordinator", "crates/mito-worker",
 exclude = ["desktop/src-tauri"]
 
 [workspace.package]
-version = "0.1.11"
+version = "0.1.12"
 edition = "2024"
 license = "Apache-2.0"
 
