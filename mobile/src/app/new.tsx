@@ -1,11 +1,13 @@
 import { router, useLocalSearchParams } from "expo-router";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Alert, Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import { useKeyboardHeight } from "../keyboard";
 import { INTERVALS, WEEKDAYS, describe, toTiming, type When } from "../scheduleTime";
+import { kvGet, kvSet } from "../kv";
 import { useStore } from "../store";
 import { gb, mono, useTheme } from "../theme";
 import type { JobSpec } from "../types";
+import { inWorkspace } from "../workspace";
 import { Button, deviceState, useNow } from "../ui";
 
 const REPEATS = [
@@ -23,6 +25,9 @@ const ONCE = [
   ["tomorrow", "Tomorrow at 09:00"],
   ["on", "Choose a day"],
 ] as const;
+
+const LAST_WORKSPACE = "last-workspace";
+const NONE = "-";
 
 /** Monday first; the numbers are cron's (0 is Sunday). */
 const WEEK = [1, 2, 3, 4, 5, 6, 0];
@@ -55,6 +60,21 @@ export default function NewJob() {
   const [weekday, setWeekday] = useState(1);
   const [every, setEvery] = useState("1h");
   const now = useNow(10_000);
+  const [spaces, setSpaces] = useState<string[]>([]);
+  const [ws, setWs] = useState("");
+
+  // The workspace used last, else the first there is.
+  useEffect(() => {
+    let dead = false;
+    (async () => {
+      const names = ((await api?.workspaces()) ?? []).filter((w) => !w.missing).map((w) => w.name);
+      const last = await kvGet(LAST_WORKSPACE);
+      if (dead || !names.length) return;
+      setSpaces(names);
+      setWs(last === NONE ? "" : last && names.includes(last) ? last : names[0]);
+    })().catch(() => { /* the repository field is still there */ });
+    return () => { dead = true; };
+  }, [api]);
 
   const when: When | null =
     repeat === "now" ? null
@@ -76,11 +96,12 @@ export default function NewJob() {
   const submit = async () => {
     if (!api || !text.trim()) return;
     setBusy(true);
+    if (spaces.length) kvSet(LAST_WORKSPACE, ws || NONE).catch(() => {});
     const spec: JobSpec = {
       kind: mode === "agent" ? { type: "agent", agent, prompt: text.trim(), args: [] } : { type: "shell", script: text.trim() },
       resources: { mem_mb: Number(mem) || (mode === "agent" ? 768 : 256), cpu: 1 },
       placement: device ? { device } : {},
-      workspace: repo.trim() ? { type: "git", url: repo.trim() } : { type: "isolated" },
+      workspace: ws ? inWorkspace(ws) : repo.trim() ? { type: "git", url: repo.trim() } : { type: "isolated" },
       // An agent is not silently started a second time if its device is lost.
       ...(mode === "agent" ? { name: `${agent} agent`, max_retries: 0 } : {}),
     };
@@ -151,10 +172,25 @@ export default function NewJob() {
           />
         </View>
 
-        <View>
-          <Text style={label}>Git repository (optional)</Text>
-          <TextInput style={field} autoCapitalize="none" autoCorrect={false} keyboardType="url" placeholder="https://github.com/you/project.git" placeholderTextColor={t.faint} value={repo} onChangeText={setRepo} />
-        </View>
+        {spaces.length > 0 && (
+          <View>
+            <Text style={label}>Workspace</Text>
+            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+              {[...spaces, ""].map((w) => (
+                <Pressable key={w || NONE} style={chip(ws === w)} onPress={() => setWs(w)}>
+                  <Text style={chipText(ws === w)}>{w || "None"}</Text>
+                </Pressable>
+              ))}
+            </View>
+          </View>
+        )}
+
+        {!ws && (
+          <View>
+            <Text style={label}>Git repository (optional)</Text>
+            <TextInput style={field} autoCapitalize="none" autoCorrect={false} keyboardType="url" placeholder="https://github.com/you/project.git" placeholderTextColor={t.faint} value={repo} onChangeText={setRepo} />
+          </View>
+        )}
 
         <View>
           <Text style={label}>Device</Text>
