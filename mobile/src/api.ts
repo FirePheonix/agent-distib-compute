@@ -141,6 +141,10 @@ export class Api {
   changes = (id: string) => this.req<JobChanges>(`/api/jobs/${id}/changes`);
   /** Put a job's changes into its workspace's folder on the main computer. */
   applyChanges = (id: string) => this.req<{ workspace: string }>(`/api/jobs/${id}/apply`, { method: "POST", body: "{}" });
+  /** Take them out of the folder again; later changes stay. */
+  undoChanges = (id: string) => this.req<{ workspace: string }>(`/api/jobs/${id}/undo`, { method: "POST", body: "{}" });
+  /** Whether changes go into the folder by themselves when a job succeeds. */
+  setWorkspaceAuto = (name: string, auto: boolean) => this.req<{ auto: boolean }>(`/api/workspaces/${encodeURIComponent(name)}`, { method: "POST", body: JSON.stringify({ auto }) });
   schedules = () => this.req<Schedule[]>("/api/schedules");
   createSchedule = (s: NewSchedule) => this.req<Schedule>("/api/schedules", { method: "POST", body: JSON.stringify(s) });
   scheduleAction = (id: string, action: "pause" | "resume" | "run-now") =>

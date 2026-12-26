@@ -113,8 +113,11 @@ export class MockApi extends Api {
     return d;
   };
   resize = async () => ({ ok: true });
-  private applied = new Set<string>();
-  workspaces = async () => [{ name: "shop", path: "D:\\projects\\shop", projects: ["api", "phone", "web"], missing: false, waiting: this.applied.has("j-auth") ? 0 : 1 }];
+  private applied = new Set<string>(["j-auth"]);
+  workspaces = async () => [{ name: "shop", path: "D:\\projects\\shop", projects: ["api", "phone", "web"], missing: false, waiting: this.applied.has("j-auth") ? 0 : 1, auto: this.auto }];
+  private auto = true;
+  setWorkspaceAuto = async (_: string, auto: boolean) => { this.auto = auto; return { auto }; };
+  undoChanges = async (id: string) => { this.applied.delete(id); return { workspace: "shop" }; };
   workspaceChanges = async () => [{ job_id: "j-auth", title: "Fix the flaky pairing code test and explain what was wrong", device: "build-box", finished_ms: now - 51 * min, changes: { files: 2, insertions: 31, deletions: 9 }, applied_ms: this.applied.has("j-auth") ? Date.now() : undefined }];
   changes = async () => ({ summary: { files: 2, insertions: 31, deletions: 9 }, stat: "", patch: "diff --git a/api/pairing.ts b/api/pairing.ts\n--- a/api/pairing.ts\n+++ b/api/pairing.ts\n@@ -12,3 +12,3 @@\n export function expired(code) {\n-  return Date.now() > code.expires;\n+  return clock.now() >= code.expires;\n }\n" });
   applyChanges = async (id: string) => { this.applied.add(id); return { workspace: "shop" }; };
