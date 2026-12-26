@@ -1,5 +1,5 @@
 import { kvDel, kvGet, kvSet } from "./kv";
-import type { DeviceView, Job, JobSpec, LogChunk, MitoEvent, NewSchedule, Schedule } from "./types";
+import type { DeviceView, Job, JobSpec, LogChunk, MitoEvent, NewSchedule, Schedule, JobChanges, Workspace, WorkspaceChange } from "./types";
 
 export interface Session {
   url: string;
@@ -135,6 +135,12 @@ export class Api {
       pty: { cols: o.cols, rows: o.rows },
       ...(o.private ? { private: true } : {}),
     });
+  /** None on a coordinator from before workspaces. */
+  workspaces = () => this.req<Workspace[]>("/api/workspaces").catch((e: Error) => { if (/404/.test(e.message)) return [] as Workspace[]; throw e; });
+  workspaceChanges = (name: string) => this.req<WorkspaceChange[]>(`/api/workspaces/${encodeURIComponent(name)}/changes`);
+  changes = (id: string) => this.req<JobChanges>(`/api/jobs/${id}/changes`);
+  /** Put a job's changes into its workspace's folder on the main computer. */
+  applyChanges = (id: string) => this.req<{ workspace: string }>(`/api/jobs/${id}/apply`, { method: "POST", body: "{}" });
   schedules = () => this.req<Schedule[]>("/api/schedules");
   createSchedule = (s: NewSchedule) => this.req<Schedule>("/api/schedules", { method: "POST", body: JSON.stringify(s) });
   scheduleAction = (id: string, action: "pause" | "resume" | "run-now") =>

@@ -49,7 +49,7 @@ const jobs = new Map<string, Job>(
     job("j-docs", spec(agent("gemini", "Write the setup guide for Android")), "running", "dev-mbp", 14, { mem_now_mb: 700, activity: { now: "Reading docs/android.md", turns: 6, tokens: 18000, done: false, at_ms: now } }),
     job("t-shell", spec({ type: "shell", script: "bash -l" }, { name: "Shell", pty: { cols: 80, rows: 30 } }), "running", "dev-linux", 4, { mem_now_mb: 48 }),
     job("j-queue", spec({ type: "shell", script: "npm run e2e" }), "queued", undefined, 1, { pending_reason: "waiting for 2 GB of memory" }),
-    job("j-auth", spec(agent("claude", "Fix the flaky pairing code test and explain what was wrong")), "succeeded", "dev-linux", 55, { exit_code: 0, changes: { files: 2, insertions: 31, deletions: 9 } }),
+    job("j-auth", spec(agent("claude", "Fix the flaky pairing code test and explain what was wrong"), { workspace: { type: "git", url: "mito:shop" } }), "succeeded", "dev-linux", 55, { exit_code: 0, changes: { files: 2, insertions: 31, deletions: 9 } }),
     job("j-tests", spec({ type: "shell", script: "cargo test --workspace" }), "succeeded", "dev-linux", 150, { exit_code: 0 }),
     job("j-lint", spec({ type: "shell", script: "cargo clippy --workspace -- -D warnings" }), "failed", "dev-mbp", 80, { exit_code: 101, error: "clippy found 3 warnings" }),
   ].map((j) => [j.id, j]),
@@ -113,6 +113,11 @@ export class MockApi extends Api {
     return d;
   };
   resize = async () => ({ ok: true });
+  private applied = new Set<string>();
+  workspaces = async () => [{ name: "shop", path: "D:\\projects\\shop", projects: ["api", "phone", "web"], missing: false, waiting: this.applied.has("j-auth") ? 0 : 1 }];
+  workspaceChanges = async () => [{ job_id: "j-auth", title: "Fix the flaky pairing code test and explain what was wrong", device: "build-box", finished_ms: now - 51 * min, changes: { files: 2, insertions: 31, deletions: 9 }, applied_ms: this.applied.has("j-auth") ? Date.now() : undefined }];
+  changes = async () => ({ summary: { files: 2, insertions: 31, deletions: 9 }, stat: "", patch: "diff --git a/api/pairing.ts b/api/pairing.ts\n--- a/api/pairing.ts\n+++ b/api/pairing.ts\n@@ -12,3 +12,3 @@\n export function expired(code) {\n-  return Date.now() > code.expires;\n+  return clock.now() >= code.expires;\n }\n" });
+  applyChanges = async (id: string) => { this.applied.add(id); return { workspace: "shop" }; };
   schedules = async () => [...schedules.values()];
   createSchedule = async (n: NewSchedule) => {
     const first = n.kind === "at" ? Date.parse(n.expr) : Date.now() + 60 * min;

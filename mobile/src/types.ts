@@ -60,6 +60,11 @@ export type JobState =
   | "queued" | "assigned" | "running" | "orphaned"
   | "succeeded" | "failed" | "cancelled" | "timed_out" | "memory_exceeded";
 
+/** A folder on the main computer that jobs on every device work on. */
+export interface Workspace { name: string; path: string; projects: string[]; missing: boolean; waiting: number }
+export interface WorkspaceChange { job_id: string; title: string; device?: string; finished_ms?: number; changes: ChangeSummary; applied_ms?: number }
+export interface JobChanges { summary: ChangeSummary; stat: string; patch: string; base64?: boolean }
+
 export interface JobSpec {
   name?: string;
   kind: JobKind;
@@ -82,7 +87,7 @@ export interface JobSpec {
 }
 
 export interface Activity { now: string; tool?: string; turns: number; tokens: number; cost_usd?: number; done: boolean; at_ms: number }
-export interface ChangeSummary { files: number; insertions: number; deletions: number }
+export interface ChangeSummary { files: number; insertions: number; deletions: number; too_large?: boolean }
 
 export interface Job {
   id: string;
