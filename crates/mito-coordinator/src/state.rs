@@ -20,6 +20,7 @@ use mito_proto::{
 use crate::db::{Db, hash_token};
 
 pub mod runs;
+mod landing;
 pub mod standby;
 use crate::scheduler::{self, ActiveJob, Candidate};
 
@@ -534,6 +535,7 @@ impl Coordinator {
     /// What finished jobs changed in the workspace `name`, newest first.
     pub fn workspace_changes(&self, name: &str) -> Vec<mito_proto::WorkspaceChange> {
         let applied = self.workspaces.applied(name);
+        let notes = self.workspaces.notes(name);
         let inner = self.lock();
         let mut v: Vec<_> = inner
             .jobs
@@ -544,11 +546,13 @@ impl Coordinator {
                 let changes = j.changes.clone().filter(|c| !c.is_empty())?;
                 Some(mito_proto::WorkspaceChange {
                     job_id: j.id.clone(),
-                    title: j.spec.kind.summary(),
+                    title: j.spec.name.clone().unwrap_or_else(|| j.spec.kind.summary()),
                     device: j.device_id.as_ref().map(|d| inner.devices.get(d).map_or_else(|| d.clone(), |e| e.info.name.clone())),
                     finished_ms: j.finished_ms,
                     changes,
                     applied_ms: applied.get(&j.id).copied(),
+                    note: notes.get(&j.id).map(|n| n.text.clone()),
+                    closed: notes.get(&j.id).is_some_and(|n| n.closed),
                 })
             })
             .collect();
@@ -1136,6 +1140,18 @@ impl Coordinator {
 
     /// Run forever: place queued jobs, expire orphans, notice silent workers.
     pub async fn run(self: Arc<Self>) {
+        // On its own: git may take a while, and jobs must not wait for it.
+        let landing = async {
+            loop {
+                let c = self.clone();
+                let _ = tokio::task::spawn_blocking(move || c.land_changes()).await;
+                tokio::time::sleep(std::time::Duration::from_millis(1000)).await;
+            }
+        };
+        tokio::join!(landing, self.clone().place_jobs());
+    }
+
+    async fn place_jobs(self: Arc<Self>) {
         loop {
             self.tick(now_ms());
             tokio::select! {
