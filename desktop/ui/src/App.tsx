@@ -15,6 +15,7 @@ import { Jobs } from "./pages/Jobs";
 import { Devices } from "./pages/Devices";
 import { Loom } from "./pages/Loom";
 import { Schedules } from "./pages/Schedules";
+import { Workspaces } from "./pages/Workspaces";
 import { SettingsPage } from "./pages/Settings";
 
 export function App() {
@@ -46,7 +47,7 @@ function Shell() {
   const { sidebar } = useLayout();
 
   // Keep controllers-only pages away from a shares-only computer.
-  const page: Page = !app?.can_control && ["sessions", "terminals", "jobs", "devices", "loom", "schedules"].includes(route.page) ? "home" : route.page;
+  const page: Page = !app?.can_control && ["sessions", "terminals", "jobs", "devices", "loom", "schedules", "workspaces"].includes(route.page) ? "home" : route.page;
 
   useEffect(() => {
     let g = 0;
@@ -80,6 +81,7 @@ function Shell() {
         {page === "devices" && <Devices route={route} />}
         {page === "loom" && <Loom />}
         {page === "schedules" && <Schedules />}
+        {page === "workspaces" && <Workspaces />}
         {page === "settings" && <SettingsPage route={route} />}
       </main>
     </div>

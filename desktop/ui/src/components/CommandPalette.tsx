@@ -1,4 +1,4 @@
-import {
+import { FolderGit2,
   Bot, ChevronRight, Cpu, Hash, HelpCircle, Home, Keyboard, Layers, ListChecks, Moon, PanelLeft, Pause, Play, Plus, Settings, Smartphone, SquareTerminal, Sun, Terminal, Timer, Workflow,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -84,7 +84,7 @@ export function CommandPalette({ onClose, initial = "" }: { onClose: () => void;
     );
     if (control) out.push(
       go("home", "Home", <Home size={15} />, ["G", "H"]), go("sessions", "Sessions", <Layers size={15} />, ["G", "S"]), go("terminals", "Terminals", <SquareTerminal size={15} />, ["G", "T"]), go("jobs", "Jobs", <ListChecks size={15} />, ["G", "J"]),
-      go("devices", "Devices", <Cpu size={15} />, ["G", "D"]), go("loom", "Loom", <Workflow size={15} />, ["G", "L"]), go("schedules", "Schedules", <Timer size={15} />),
+      go("devices", "Devices", <Cpu size={15} />, ["G", "D"]), go("loom", "Loom", <Workflow size={15} />, ["G", "L"]), go("schedules", "Schedules", <Timer size={15} />), go("workspaces", "Workspaces", <FolderGit2 size={15} />),
     );
     else out.push(go("home", "Home", <Home size={15} />));
     out.push(go("settings", "Settings", <Settings size={15} />));

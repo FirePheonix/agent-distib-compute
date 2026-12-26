@@ -1,5 +1,5 @@
 import { createPortal } from "react-dom";
-import {
+import { FolderGit2,
   BookOpen, Cpu, HelpCircle, Home, Keyboard, Layers, ListChecks, LogOut, Moon, PanelLeft, Plus, Settings, Sparkles, SquareTerminal, Smartphone, Sun, Timer, Workflow,
 } from "lucide-react";
 import { createContext, Fragment, useContext, useEffect, useRef, useState, type ReactNode } from "react";
@@ -61,6 +61,7 @@ export function PageHeader({ crumbs, children }: { crumbs: ReactNode[]; children
 
 const NAV: { page: Page; label: string; icon: ReactNode; control?: boolean }[] = [
   { page: "home", label: "Home", icon: <Home size={17} /> },
+  { page: "workspaces", label: "Workspaces", icon: <FolderGit2 size={17} />, control: true },
   { page: "sessions", label: "Sessions", icon: <Layers size={17} />, control: true },
   { page: "terminals", label: "Terminals", icon: <SquareTerminal size={17} />, control: true },
   { page: "jobs", label: "Jobs", icon: <ListChecks size={17} />, control: true },
