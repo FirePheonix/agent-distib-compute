@@ -56,8 +56,9 @@ pub fn router(c: Shared) -> Router {
         .route("/api/jobs/{id}/continue", post(continue_job))
         .route("/api/jobs/{id}/restart", post(restart_job))
         .route("/api/jobs/{id}/apply", post(apply_changes))
+        .route("/api/jobs/{id}/undo", post(undo_changes))
         .route("/api/workspaces", get(list_workspaces).post(add_workspace))
-        .route("/api/workspaces/{name}", axum::routing::delete(remove_workspace))
+        .route("/api/workspaces/{name}", axum::routing::delete(remove_workspace).post(set_workspace))
         .route("/api/workspaces/{name}/changes", get(workspace_changes))
         .route("/api/runs", get(runs))
         .route("/api/runs/{run}", get(run_one))
@@ -372,7 +373,7 @@ async fn list_workspaces(State(c): State<Shared>) -> ApiResult<Vec<mito_proto::W
     blocking(move || {
         let mut v = c.workspaces.list();
         for w in &mut v {
-            w.waiting = c.workspace_changes(&w.name).iter().filter(|x| x.applied_ms.is_none()).count() as u32;
+            w.waiting = c.workspace_changes(&w.name).iter().filter(|x| x.applied_ms.is_none() && !x.closed).count() as u32;
         }
         Json(v)
     })
@@ -437,20 +438,10 @@ async fn apply_changes(
     not_from_a_job(&caller)?;
     let check = body.is_some_and(|b| b.check);
     let job = c.job(&id).ok_or_else(|| not_found("job"))?;
-    let Some(name) = job.spec.workspace.name().map(str::to_string) else {
-        return Err(bad("this job didn't run in a workspace; bring its changes back with `mito apply` in the repository"));
-    };
-    if !check && c.workspaces.applied(&name).contains_key(&id) {
-        return Err(ApiError(StatusCode::CONFLICT, "these changes are already in the workspace".into()));
+    if !job.state.is_terminal() {
+        return Err(bad("this job is still running"));
     }
-    let ch = c.changes(&id).map_err(bad)?.ok_or_else(|| not_found("change record for this job"))?;
-    if ch.summary.too_large {
-        return Err(bad("the patch was too large to keep; the files stay with the job on its device for a day"));
-    }
-    if ch.summary.is_empty() {
-        return Err(bad("this job changed no files"));
-    }
-    let patch = patch_bytes(&ch)?;
+    let (name, ch, patch) = c.workspace_patch(&job).map_err(bad)?;
     let into = name.clone();
     blocking(move || c.workspaces.apply(&into, &id, &patch, check)).await?.map_err(|e| match e {
         ApplyError::Conflict(m) => ApiError(StatusCode::CONFLICT, m),
@@ -459,13 +450,39 @@ async fn apply_changes(
     Ok(Json(json!({ "applied": !check, "workspace": name, "files": ch.summary.files, "stat": ch.stat })))
 }
 
-/// The patch as bytes, ready for `git apply`.
-fn patch_bytes(ch: &mito_proto::JobChanges) -> Result<Vec<u8>, ApiError> {
-    use base64::Engine;
-    match ch.base64 {
-        true => base64::engine::general_purpose::STANDARD.decode(&ch.patch).map_err(bad),
-        false => Ok(ch.patch.clone().into_bytes()),
-    }
+/// Take what a job changed out of its workspace's folder again.
+async fn undo_changes(
+    State(c): State<Shared>,
+    axum::Extension(caller): axum::Extension<Caller>,
+    Path(id): Path<String>,
+) -> ApiResult<serde_json::Value> {
+    use crate::workspaces::ApplyError;
+    not_from_a_job(&caller)?;
+    let job = c.job(&id).ok_or_else(|| not_found("job"))?;
+    let (name, ch, patch) = c.workspace_patch(&job).map_err(bad)?;
+    let from = name.clone();
+    blocking(move || c.workspaces.undo(&from, &id, &patch)).await?.map_err(|e| match e {
+        ApplyError::Conflict(m) => ApiError(StatusCode::CONFLICT, m),
+        ApplyError::Other(e) => bad(format!("{e:#}")),
+    })?;
+    Ok(Json(json!({ "undone": true, "workspace": name, "files": ch.summary.files })))
+}
+
+#[derive(Deserialize)]
+struct WorkspaceSettings {
+    /// Changes go into the folder by themselves when a job succeeds.
+    auto: bool,
+}
+
+async fn set_workspace(
+    State(c): State<Shared>,
+    axum::Extension(caller): axum::Extension<Caller>,
+    Path(name): Path<String>,
+    Json(b): Json<WorkspaceSettings>,
+) -> ApiResult<serde_json::Value> {
+    not_from_a_job(&caller)?;
+    c.workspaces.set_auto(&name, b.auto).map_err(|e| ApiError(StatusCode::NOT_FOUND, e.to_string()))?;
+    Ok(Json(json!({ "name": name, "auto": b.auto })))
 }
 
 #[derive(Deserialize)]
