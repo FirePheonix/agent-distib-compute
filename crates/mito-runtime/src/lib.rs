@@ -630,6 +630,8 @@ mod tests {
 
         // The main address stops answering; the worker knows a fallback.
         rt.inner.lock().await.saved.url = Some("http://127.0.0.1:1".into());
+        // The worker makes its folder in the background; it may not be there yet.
+        std::fs::create_dir_all(dir.join("worker")).unwrap();
         std::fs::write(dir.join("worker").join("fallbacks"), url.trim_start_matches("http://")).unwrap();
         let devices = rt.api("GET", "/api/devices", None).await.unwrap();
         assert!(devices.is_array());
