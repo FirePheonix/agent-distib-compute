@@ -2,6 +2,8 @@ import { Stack, router, useLocalSearchParams } from "expo-router";
 import { useEffect, useRef, useState } from "react";
 import { Alert, Pressable, ScrollView, Text, View, type ScrollViewInstance, type TextInputInstance } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { ChangesCard } from "../../ChangesCard";
+import { placeOf } from "../../workspace";
 import { useStore } from "../../store";
 import { dur, gb, mono, useTheme } from "../../theme";
 import { ACTIVE, type LogChunk } from "../../types";
@@ -188,6 +190,8 @@ export default function JobDetail() {
           </ScrollView>
         </View>
 
+        {running ? null : <ChangesCard job={job} />}
+
         <KV
           rows={[
             ["Device", deviceName(job.device_id)],
@@ -195,7 +199,7 @@ export default function JobDetail() {
             ["Peak memory", job.peak_mem_mb != null ? gb(job.peak_mem_mb) : "–"],
             ["Exit code", job.exit_code != null ? String(job.exit_code) : "–"],
             ["Duration", time],
-            ["Workspace", ws?.type === "git" ? ws.url : ws?.type === "path" ? ws.path : "isolated"],
+            ["Workspace", placeOf(job.spec)],
             ["Job id", job.id],
           ]}
         />
