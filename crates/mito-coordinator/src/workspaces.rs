@@ -38,6 +38,29 @@ struct Entry {
     /// Jobs whose changes were put into the folder, and when.
     #[serde(default)]
     applied: BTreeMap<String, i64>,
+    /// Changes of jobs that finished after this go in by themselves.
+    #[serde(default)]
+    auto_since: Option<i64>,
+    /// What else happened to jobs' changes.
+    #[serde(default)]
+    notes: BTreeMap<String, Note>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Note {
+    pub text: String,
+    /// Nothing is left to decide.
+    #[serde(default)]
+    pub closed: bool,
+    /// The job that is putting the changes on top of newer ones.
+    #[serde(default)]
+    pub combining: Option<String>,
+}
+
+impl Note {
+    pub fn problem(text: String) -> Note {
+        Note { text, closed: false, combining: None }
+    }
 }
 
 #[derive(Debug)]
@@ -148,6 +171,41 @@ impl Workspaces {
         self.entry(name).map(|e| e.applied).unwrap_or_default()
     }
 
+    pub fn names(&self) -> Vec<String> {
+        self.all().iter().map(|e| e.name.clone()).collect()
+    }
+
+    pub fn notes(&self, name: &str) -> BTreeMap<String, Note> {
+        self.entry(name).map(|e| e.notes).unwrap_or_default()
+    }
+
+    /// Changes from when on go in by themselves; `None`: the user applies them.
+    pub fn auto_since(&self, name: &str) -> Option<i64> {
+        self.entry(name).ok()?.auto_since
+    }
+
+    fn change(&self, name: &str, f: impl FnOnce(&mut Entry)) -> Result<()> {
+        let mut list = self.all();
+        f(list.iter_mut().find(|e| e.name == name).with_context(|| format!("there is no workspace called {name}"))?);
+        self.save(&list)
+    }
+
+    /// From now on: what is waiting already stays for the user to decide.
+    pub fn set_auto(&self, name: &str, on: bool) -> Result<()> {
+        self.change(name, |e| e.auto_since = on.then(|| e.auto_since.unwrap_or_else(mito_proto::now_ms)))
+    }
+
+    pub fn note(&self, name: &str, job: &str, note: Option<Note>) {
+        let _ = self.change(name, |e| match note {
+            Some(n) => {
+                e.notes.insert(job.to_string(), n);
+            }
+            None => {
+                e.notes.remove(job);
+            }
+        });
+    }
+
     pub fn list(&self) -> Vec<mito_proto::Workspace> {
         let all = self.all().clone();
         all.iter()
@@ -157,6 +215,7 @@ impl Workspaces {
                 projects: projects(&e.path),
                 missing: !e.path.join(MARKER).is_file(),
                 waiting: 0,
+                auto: e.auto_since.is_some(),
             })
             .collect()
     }
@@ -183,7 +242,7 @@ impl Workspaces {
             }
             e.path = path.to_path_buf();
         } else {
-            list.push(Entry { name: name.clone(), path: path.to_path_buf(), applied: BTreeMap::new() });
+            list.push(Entry { name: name.clone(), path: path.to_path_buf(), applied: BTreeMap::new(), auto_since: None, notes: BTreeMap::new() });
         }
         self.save(&list)?;
         Ok(name)
@@ -339,38 +398,68 @@ impl Workspaces {
 
     /// Put a job's patch into the folder: all of it, or nothing.
     pub fn apply(&self, name: &str, job: &str, patch: &[u8], check: bool) -> std::result::Result<(), ApplyError> {
-        let e = self.entry(name)?;
+        self.put(name, job, patch, check, false)
+    }
+
+    /// Take a job's changes out of the folder again, keeping later ones.
+    pub fn undo(&self, name: &str, job: &str, patch: &[u8]) -> std::result::Result<(), ApplyError> {
+        self.put(name, job, patch, false, true)
+    }
+
+    fn put(&self, name: &str, job: &str, patch: &[u8], check: bool, undo: bool) -> std::result::Result<(), ApplyError> {
         let _one = self.busy.lock().unwrap_or_else(|e| e.into_inner());
-        if self.git(&e, &["apply", "--check", "--whitespace=nowarn"], Some(patch)).is_ok() {
+        let e = self.entry(name)?;
+        if !check && e.applied.contains_key(job) != undo {
+            let what = if undo { "these changes are not in the workspace" } else { "these changes are already in the workspace" };
+            return Err(ApplyError::Conflict(what.into()));
+        }
+        if !e.path.join(MARKER).is_file() {
+            return Err(anyhow::anyhow!("the workspace's folder {} is gone from the main computer", e.path.display()).into());
+        }
+        let git = |args: &[&str]| {
+            let mut a = vec!["apply", "--whitespace=nowarn"];
+            a.extend(undo.then_some("-R"));
+            a.extend(args);
+            self.git(&e, &a, Some(patch))
+        };
+        if git(&["--check"]).is_ok() {
             if !check {
-                self.git(&e, &["apply", "--whitespace=nowarn"], Some(patch))?;
+                git(&[])?;
             }
         } else {
             // The files moved on: merge, first on the snapshot only, so a
             // conflict never reaches the folder.
             let now = self.snapshot(&e)?;
-            let merged = self.git(&e, &["apply", "--3way", "--cached", "--whitespace=nowarn"], Some(patch));
+            let merged = git(&["--3way", "--cached"]);
             self.git(&e, &["read-tree", &now], None)?;
             let _ = self.git(&e, &["update-index", "-q", "--refresh"], None);
             if let Err(why) = merged {
                 let why = format!("{why:#}");
                 let files: Vec<&str> = why.lines().filter(|l| l.contains("conflict") || l.contains("does not")).take(8).collect();
-                return Err(ApplyError::Conflict(format!("the same lines changed in the workspace since this job started: {}", files.join("; "))));
+                let when = if undo { "since these changes went in" } else { "since this job started" };
+                return Err(ApplyError::Conflict(format!("the same lines changed in the workspace {when}: {}", files.join("; "))));
             }
             if !check {
-                self.git(&e, &["apply", "--3way", "--whitespace=nowarn"], Some(patch))?;
+                git(&["--3way"])?;
             }
         }
         if !check {
-            let mut list = self.all();
-            if let Some(e) = list.iter_mut().find(|e| e.name == name) {
+            self.change(name, |e| {
+                e.notes.remove(job);
+                if undo {
+                    e.applied.remove(job);
+                    e.notes.insert(job.to_string(), Note { text: "undone".into(), closed: true, combining: None });
+                    return;
+                }
                 e.applied.insert(job.to_string(), mito_proto::now_ms());
                 while e.applied.len() > 1000 {
                     let oldest = e.applied.iter().min_by_key(|(_, t)| **t).map(|(j, _)| j.clone()).unwrap_or_default();
                     e.applied.remove(&oldest);
                 }
-            }
-            self.save(&list)?;
+                while e.notes.len() > 1000 {
+                    e.notes.pop_first();
+                }
+            })?;
         }
         Ok(())
     }
@@ -496,6 +585,18 @@ mod tests {
         assert!(matches!(w.apply("shop", "j3", &c, false), Err(ApplyError::Conflict(_))));
         assert_eq!(std::fs::read_to_string(&f).unwrap(), both);
         assert_eq!(w.applied("shop").into_keys().collect::<Vec<_>>(), ["j1", "j2"]);
+
+        // The first is taken out again; the second stays.
+        w.undo("shop", "j1", &a).unwrap();
+        assert_eq!(std::fs::read_to_string(&f).unwrap(), "one\r\ntwo\r\nthree\r\nfour\r\nfive\r\nSIX\r\n");
+        assert!(w.undo("shop", "j1", &a).is_err(), "only once");
+        assert_eq!(w.notes("shop")["j1"].text, "undone");
+        w.apply("shop", "j1", &a, false).unwrap();
+        assert!(w.notes("shop").is_empty() && w.apply("shop", "j1", &a, false).is_err());
+        // Something was built on top of it: undoing would break that.
+        std::fs::write(&f, both.replace("ONE", "ONE!")).unwrap();
+        assert!(matches!(w.undo("shop", "j1", &a), Err(ApplyError::Conflict(_))));
+        std::fs::write(&f, both).unwrap();
         // Still known after a restart.
         assert_eq!(Workspaces::open(Some(&w.dir.parent().unwrap().join("mito.db"))).applied("shop").len(), 2);
     }
