@@ -169,7 +169,8 @@ fn tools() -> Value {
             "description": "Run a shell command on one of the user's devices in a fresh, isolated workspace. Returns the job and its output.",
             "inputSchema": { "type": "object", "required": ["command"], "properties": with(json!({
                 "command": { "type": "string", "description": "Shell script (sh on Linux/macOS/Android, cmd on Windows)." },
-                "repo": { "type": "string", "description": "Git URL to clone into the workspace first." }
+                "repo": { "type": "string", "description": "Git URL to clone into the workspace first." },
+                "workspace": { "type": "string", "description": "A workspace from mito_workspaces: the device works on a copy of that folder as it is now on the main computer, uncommitted work included, and only fetches what changed." }
             })) }
         },
         {
@@ -178,7 +179,8 @@ fn tools() -> Value {
             "inputSchema": { "type": "object", "required": ["agent", "prompt"], "properties": with(json!({
                 "agent": { "type": "string" },
                 "prompt": { "type": "string" },
-                "repo": { "type": "string", "description": "Git URL to clone into the agent's workspace. Pass it when the task changes files (its edits come back as a diff, see mito_diff) or has to read the code. Without it the workspace is empty and only the agent's final message comes back." },
+                "repo": { "type": "string", "description": "Git URL to clone into the agent's workspace. Pass it when the task changes files (its edits come back as a diff, see mito_diff) or has to read the code. Not needed in a workspace." },
+                "workspace": { "type": "string", "description": "A workspace from mito_workspaces: the device works on a copy of that folder as it is now on the main computer, uncommitted work included, and only fetches what changed. Left out, it is the workspace you are in, if any; \"none\" starts in an empty folder, from which only the agent's final message comes back." },
                 "allow": allow,
                 "args": { "type": "array", "items": { "type": "string" }, "description": "Extra CLI arguments for the agent, e.g. [\"--model\", \"sonnet\"] to use a cheaper model for a small task." }
             })) }
@@ -210,11 +212,24 @@ fn tools() -> Value {
         },
         {
             "name": "mito_diff",
-            "description": "Get what a finished job changed in its git workspace (jobs started with repo): a unified diff against the commit it was cloned at, covering edits, new and deleted files and its own commits. Review it before applying; the user can apply it with `mito apply <job_id>`.",
+            "description": "Get what a finished job changed in its git workspace (jobs with a repo or workspace): a unified diff against the commit it was cloned at, covering edits, new and deleted files and its own commits. Review it before applying: with mito_apply for a workspace, or the user runs `mito apply <job_id>` in the repository.",
             "inputSchema": { "type": "object", "required": ["job_id"], "properties": {
                 "job_id": { "type": "string" },
                 "max_bytes": { "type": "integer", "description": "Return at most this much of the patch (default 50000); the stat is always complete." }
             } }
+        },
+        {
+            "name": "mito_apply",
+            "description": "Put what a finished job changed into its workspace's folder on the main computer, all of it or nothing. Changes other jobs made in the meantime are merged; if the same lines changed it says so and touches nothing (then make the change by hand from mito_diff). This edits the user's real files: look at mito_diff and get their OK first, unless they already said to apply.",
+            "inputSchema": { "type": "object", "required": ["job_id"], "properties": {
+                "job_id": { "type": "string" },
+                "check": { "type": "boolean", "description": "Only say whether it would apply." }
+            } }
+        },
+        {
+            "name": "mito_workspaces",
+            "description": "The user's workspaces: folders on the main computer, each with one or several projects, that jobs on any device can work on. With name, also what jobs changed in it and whether that was applied. A folder becomes one with `mito workspace init`.",
+            "inputSchema": { "type": "object", "properties": { "name": { "type": "string" } } }
         },
         {
             "name": "mito_jobs",
@@ -253,6 +268,7 @@ fn tools() -> Value {
                 "agent": { "type": "string", "description": "Coding agent to run (claude, codex...); needs prompt." },
                 "prompt": { "type": "string" },
                 "repo": { "type": "string", "description": "Git URL to clone into the workspace." },
+                "workspace": { "type": "string", "description": "A workspace from mito_workspaces: the device works on a copy of that folder as it is now on the main computer, uncommitted work included, and only fetches what changed." },
                 "cron": { "type": "string", "description": "Five-field cron, e.g. \"0 9 * * 1-5\"." },
                 "every": { "type": "string", "description": "Interval such as 30m, 6h, 1d (minimum 5m)." },
                 "at": { "type": "string", "description": "One time: 2026-12-17T09:00 (in timezone) or RFC 3339." },
@@ -586,6 +602,12 @@ fn apply_placement(spec: &mut JobSpec, args: &Value) -> Result<()> {
     if args.get("linux_box").and_then(|v| v.as_bool()) == Some(true) {
         spec.backend = mito_proto::BackendKind::LinuxBox;
     }
+    if let Some(name) = s(args, "workspace").filter(|n| n != "none") {
+        if s(args, "repo").is_some() {
+            anyhow::bail!("give repo or workspace, not both");
+        }
+        spec.workspace = mito_proto::WorkspaceSpec::named(&name);
+    }
     if let Some(needs) = args.get("needs").and_then(|v| v.as_array()) {
         spec.placement.needs = needs.iter().filter_map(|v| v.as_str().map(str::to_owned)).collect();
     }
@@ -659,7 +681,13 @@ pub async fn call(client: &Client, name: &str, args: &Value) -> Result<Value> {
             submitted(client, job, wait, tail_bytes).await
         }
         "mito_spawn_agent" => {
-            let spec = spawn_spec(args)?;
+            let mut spec = spawn_spec(args)?;
+            // An agent works where its orchestrator does, unless told otherwise.
+            if s(args, "repo").is_none() && s(args, "workspace").is_none()
+                && let Some(name) = crate::workspace_cmd::current(client).await
+            {
+                spec.workspace = mito_proto::WorkspaceSpec::named(&name);
+            }
             let job = client.submit(&spec).await?;
             submitted(client, job, agent_wait, tail_bytes).await
         }
@@ -698,6 +726,18 @@ pub async fn call(client: &Client, name: &str, args: &Value) -> Result<Value> {
                 "patch_truncated": cut,
                 "too_large_to_keep": ch.summary.too_large,
             }))
+        }
+        "mito_apply" => {
+            let id = s(args, "job_id").ok_or_else(|| anyhow::anyhow!("job_id is required"))?;
+            crate::changes_cmd::into_workspace(client, &id, args.get("check").and_then(|v| v.as_bool()) == Some(true)).await
+        }
+        "mito_workspaces" => {
+            let list: Value = client.get("/api/workspaces").await?;
+            let changes: Value = match s(args, "name") {
+                Some(n) => client.get(&format!("/api/workspaces/{}/changes", crate::client::enc(&n))).await?,
+                None => Value::Null,
+            };
+            Ok(json!({ "workspaces": list, "you_are_in": crate::workspace_cmd::current(client).await, "changes": changes }))
         }
         "mito_jobs" => {
             let jobs = client.jobs(s(args, "state").as_deref(), n(args, "limit").unwrap_or(20) as usize).await?;
