@@ -1,6 +1,6 @@
 // Fixture data for design work without a backend (?mock or VITE_MOCK=1).
 // It answers the same commands and API paths the real transport does.
-import type { AppState, Device, Job, JobChanges, JobState, LogChunk, Schedule, Session } from "./types";
+import type { AppState, Device, Job, JobChanges, JobState, LogChunk, NewSchedule, Schedule, Session } from "./types";
 
 const now = Date.now();
 const min = 60_000;
@@ -102,9 +102,9 @@ const sessions = (): Session[] => [
   sessionOf("j-aider", "Rename Loom lanes to devices in the dashboard copy", "aider", ["j-aider"], "cancelled", "dev-linux", true, null),
 ];
 
-const schedulesData: Schedule[] = [
-  { id: "s1", name: "Nightly tests", spec: shellSpec("cargo test --workspace"), kind: "cron", expr: "0 2 * * *", timezone: "Asia/Kolkata", state: "active", next_fire_ms: now + 6 * 3_600_000, last_fire_ms: now - 18 * 3_600_000 },
-  { id: "s2", name: "Dependency review", spec: agentSpec("claude", "Check for outdated crates and open a summary"), kind: "every", expr: "7d", timezone: "Asia/Kolkata", state: "paused", next_fire_ms: null, last_fire_ms: now - 5 * 86_400_000 },
+let schedulesData: Schedule[] = [
+  { id: "s1", name: "Nightly tests", spec: shellSpec("cargo test --workspace"), kind: "cron", expr: "0 2 * * *", timezone: "Asia/Kolkata", state: "active", next_fire_ms: now + 6 * 3_600_000, last_fire_ms: now - 18 * 3_600_000, run_count: 12, pending_since_ms: now - 4 * min, pending_reason: "the previous run is still going" },
+  { id: "s2", name: "Dependency review", spec: agentSpec("claude", "Check for outdated crates and open a summary"), kind: "every", expr: "7d", timezone: "Asia/Kolkata", state: "paused", next_fire_ms: null, last_fire_ms: now - 5 * 86_400_000, run_count: 3 },
 ];
 
 const claudeLog = (j: Job): LogChunk[] => {
@@ -271,7 +271,18 @@ async function route(method: string, path: string, body: any): Promise<unknown> 
     const on = devices.filter((d) => d.online);
     return { devices_online: on.length, devices_total: devices.length, cpu_cores: on.reduce((s, d) => s + d.resources.cpu_cores, 0), mem_total_mb: on.reduce((s, d) => s + d.resources.mem_total_mb, 0), mem_available_mb: on.reduce((s, d) => s + d.resources.mem_available_mb, 0), jobs_queued: jobs.filter((j) => j.state === "queued").length, jobs_running: jobs.filter((j) => j.state === "running").length, jobs_finished: jobs.filter((j) => j.state === "succeeded").length, ...(standby ? { standby, fallbacks: ["192.168.1.20:7070"] } : {}) };
   }
-  if (a === "schedules") return schedulesData;
+  if (a === "schedules") {
+    if (m !== "POST" || id) return schedulesData;
+    const b = body as NewSchedule;
+    const every = /^(\d+)([mh])$/.exec(b.expr);
+    // A stand-in next run: cron isn't worked out here.
+    const next = b.kind === "at" ? Date.parse(b.expr) : Date.now() + (every ? Number(every[1]) * (every[2] === "h" ? 60 : 1) * min : 24 * 60 * min);
+    const k = b.spec.kind;
+    const name = b.name ?? (k.type === "agent" ? `${k.agent}: ${k.prompt}` : k.type === "shell" ? k.script : k.program).slice(0, 40);
+    const s: Schedule = { id: `s${++seq}`, name, spec: b.spec, kind: b.kind, expr: b.expr, timezone: b.timezone ?? "UTC", state: "active", next_fire_ms: next, run_count: 0 };
+    schedulesData = [...schedulesData, s];
+    return s;
+  }
   if (a === "pair") return { code: String(100000 + Math.floor(Math.random() * 899999)), expires_ms: Date.now() + 10 * min };
   return missing(p);
 }

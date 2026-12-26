@@ -1,6 +1,6 @@
 import { errorText, invoke } from "./transport";
 import type {
-  AppState, Cluster, CleanResponse, Device, Job, JobChanges, JobSpec, LogChunk, PairCode, Schedule, Session, Share,
+  AppState, Cluster, CleanResponse, Device, Job, JobChanges, JobSpec, LogChunk, NewSchedule, PairCode, Schedule,Session, Share,
 } from "./types";
 
 type Method = "GET" | "POST" | "PUT" | "DELETE" | "PATCH";
@@ -114,6 +114,7 @@ export const schedules = {
       throw e;
     }
   },
+  create: (body: NewSchedule) => call<Schedule>("POST", "/api/schedules", body),
   action: (scheduleId: string, what: "pause" | "resume" | "run-now") => call("POST", `/api/schedules/${id(scheduleId)}/${what}`),
   remove: (scheduleId: string) => call("DELETE", `/api/schedules/${id(scheduleId)}`),
 };

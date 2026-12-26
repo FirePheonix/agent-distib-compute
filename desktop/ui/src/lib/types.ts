@@ -141,6 +141,19 @@ export interface Schedule {
   state: "active" | "paused" | "done" | "expired";
   next_fire_ms?: number | null;
   last_fire_ms?: number | null;
+  run_count: number;
+  /** A run is due but held back: since when, and why. */
+  pending_since_ms?: number | null;
+  pending_reason?: string | null;
+}
+
+/** Body of `POST /api/schedules`. Without a timezone the coordinator uses its own. */
+export interface NewSchedule {
+  name?: string;
+  spec: JobSpec;
+  kind: Schedule["kind"];
+  expr: string;
+  timezone?: string;
 }
 
 export interface WorkerStatus {

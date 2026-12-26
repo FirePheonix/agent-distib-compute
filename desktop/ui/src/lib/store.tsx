@@ -20,6 +20,8 @@ export interface Store {
   setApp: (a: AppState) => void;
   setAutostart: (v: boolean) => void;
   refresh: () => Promise<void>;
+  /** Schedules are polled less often than the rest; this fetches them now. */
+  reloadSchedules: () => Promise<void>;
   toast: (text: string, error?: boolean) => void;
   fail: (e: unknown) => void;
   dismissToast: (id: number) => void;
@@ -110,6 +112,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     return () => clearInterval(t);
   }, [refresh]);
 
+  const reloadSchedules = useCallback(() => schedApi.list().then((s) => keep(setSchedules, s)).catch(() => { /* the next poll gets them */ }), []);
+
   const setApp = useCallback((a: AppState) => {
     setAppState(a);
     if (!a.mode) {
@@ -122,13 +126,13 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     const myDeviceId = app?.worker?.device_id;
     return {
       ready, app, jobs, devices, cluster, sessions, sessionsUnsupported, schedules, netError, autostart, toasts,
-      setApp, setAutostart, refresh, toast, fail, dismissToast,
+      setApp, setAutostart, refresh, reloadSchedules, toast, fail, dismissToast,
       job: (id) => (id ? jobs.find((j) => j.id === id) : undefined),
       device: (id) => (id ? devices.find((d) => d.info.device_id === id) : undefined),
       deviceName: (id) => (id ? devices.find((d) => d.info.device_id === id)?.info.name : undefined),
       myDeviceId,
     };
-  }, [ready, app, jobs, devices, cluster, sessions, sessionsUnsupported, schedules, netError, autostart, toasts, setApp, refresh, toast, fail, dismissToast]);
+  }, [ready, app, jobs, devices, cluster, sessions, sessionsUnsupported, schedules, netError, autostart, toasts, setApp, refresh, reloadSchedules, toast, fail, dismissToast]);
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
