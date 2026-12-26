@@ -1,7 +1,6 @@
 import { errorText, invoke } from "./transport";
 import type {
-  AppState, Cluster, CleanResponse, Device, Job, JobChanges, JobSpec, LogChunk, NewSchedule, PairCode, Schedule,Session, Share,
-} from "./types";
+  AppState, Cluster, CleanResponse, Device, Job, JobChanges, JobSpec, LogChunk, NewSchedule, PairCode, Schedule,Session, Share, Workspace, WorkspaceChange } from "./types";
 
 type Method = "GET" | "POST" | "PUT" | "DELETE" | "PATCH";
 
@@ -103,6 +102,31 @@ export const devices = {
   clean: (deviceId: string, kinds: string[], dryRun: boolean) =>
     call<CleanResponse>("POST", `/api/devices/${id(deviceId)}/clean`, { kinds, dry_run: dryRun }),
   pairCode: (body: { role: string; with_worker?: boolean }) => call<PairCode>("POST", "/api/pair/code", body),
+};
+
+export const workspaces = {
+  /** None on a coordinator from before workspaces. */
+  list: async (): Promise<Workspace[]> => {
+    try {
+      return await call<Workspace[]>("GET", "/api/workspaces");
+    } catch (e) {
+      if (looksMissing(e)) return [];
+      throw e;
+    }
+  },
+  changes: (name: string) => call<WorkspaceChange[]>("GET", `/api/workspaces/${id(name)}/changes`),
+  add: (path: string) => call<{ name: string }>("POST", "/api/workspaces", { path, create: true }),
+  remove: (name: string) => call("DELETE", `/api/workspaces/${id(name)}`),
+  /** Put a job's changes into its workspace's folder. */
+  apply: (jobId: string) => call<{ workspace: string; files: number }>("POST", `/api/jobs/${id(jobId)}/apply`, {}),
+};
+
+/** A job's `workspace` for the workspace called `name`: a git source the main computer serves. */
+export const inWorkspace = (name: string) => ({ type: "git", url: `mito:${name}` });
+/** The workspace a job runs in, if it runs in one. */
+export const workspaceOf = (w: unknown): string | undefined => {
+  const url = (w as { url?: string } | undefined)?.url;
+  return url?.startsWith("mito:") ? url.slice(5) : undefined;
 };
 
 export const schedules = {

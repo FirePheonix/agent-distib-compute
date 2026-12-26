@@ -1,6 +1,6 @@
 // Fixture data for design work without a backend (?mock or VITE_MOCK=1).
 // It answers the same commands and API paths the real transport does.
-import type { AppState, Device, Job, JobChanges, JobState, LogChunk, NewSchedule, Schedule, Session } from "./types";
+import type { AppState, Device, Job, JobChanges, JobState, LogChunk, NewSchedule, Schedule, Session, WorkspaceChange } from "./types";
 
 const now = Date.now();
 const min = 60_000;
@@ -102,6 +102,10 @@ const sessions = (): Session[] => [
   sessionOf("j-aider", "Rename Loom lanes to devices in the dashboard copy", "aider", ["j-aider"], "cancelled", "dev-linux", true, null),
 ];
 
+const workspaceChanges: WorkspaceChange[] = [
+  { job_id: "j-codex1", title: "codex: Port the memory bar to the phone app", device: "pixel-8", finished_ms: Date.now() - 4 * 60_000, changes: { files: 6, insertions: 140, deletions: 22 } },
+  { job_id: "j-auth", title: "claude: Fix the flaky pairing code test", device: "build-box", finished_ms: Date.now() - 50 * 60_000, changes: { files: 2, insertions: 31, deletions: 9 }, applied_ms: Date.now() - 40 * 60_000 },
+];
 let schedulesData: Schedule[] = [
   { id: "s1", name: "Nightly tests", spec: shellSpec("cargo test --workspace"), kind: "cron", expr: "0 2 * * *", timezone: "Asia/Kolkata", state: "active", next_fire_ms: now + 6 * 3_600_000, last_fire_ms: now - 18 * 3_600_000, run_count: 12, pending_since_ms: now - 4 * min, pending_reason: "the previous run is still going" },
   { id: "s2", name: "Dependency review", spec: agentSpec("claude", "Check for outdated crates and open a summary"), kind: "every", expr: "7d", timezone: "Asia/Kolkata", state: "paused", next_fire_ms: null, last_fire_ms: now - 5 * 86_400_000, run_count: 3 },
@@ -270,6 +274,11 @@ async function route(method: string, path: string, body: any): Promise<unknown> 
   if (a === "cluster") {
     const on = devices.filter((d) => d.online);
     return { devices_online: on.length, devices_total: devices.length, cpu_cores: on.reduce((s, d) => s + d.resources.cpu_cores, 0), mem_total_mb: on.reduce((s, d) => s + d.resources.mem_total_mb, 0), mem_available_mb: on.reduce((s, d) => s + d.resources.mem_available_mb, 0), jobs_queued: jobs.filter((j) => j.state === "queued").length, jobs_running: jobs.filter((j) => j.state === "running").length, jobs_finished: jobs.filter((j) => j.state === "succeeded").length, ...(standby ? { standby, fallbacks: ["192.168.1.20:7070"] } : {}) };
+  }
+  if (a === "workspaces") {
+    if (sub === "changes") return workspaceChanges;
+    if (m === "POST") return { name: String(body?.path ?? "").split(/[\\/]/).filter(Boolean).pop()?.toLowerCase() ?? "workspace" };
+    return [{ name: "shop", path: "D:\\projects\\shop", projects: ["api", "phone", "web"], missing: false, waiting: 1 }];
   }
   if (a === "schedules") {
     if (m !== "POST" || id) return schedulesData;
