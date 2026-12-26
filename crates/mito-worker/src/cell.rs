@@ -168,6 +168,10 @@ impl Cell {
 /// files come home as a diff by themselves, anything else has to be said.
 /// `recorded`: the worker is keeping track of the workspace's changes.
 pub fn results_brief(workspace: &WorkspaceSpec, recorded: bool) -> String {
+    let place = match workspace.name() {
+        Some(name) => format!("- You are in the workspace \"{name}\", a copy of the user's folder as it is right now, uncommitted work included. It can hold several projects, each in a folder of its own. Read MITO.md at the top first. The projects' git histories are not here; `git diff` shows your own changes.\n"),
+        None => String::new(),
+    };
     let how = match workspace {
         WorkspaceSpec::Git { .. } if recorded => {
             "- Decide which way your result goes back:\n  \
@@ -186,7 +190,8 @@ pub fn results_brief(workspace: &WorkspaceSpec, recorded: bool) -> String {
         }
     };
     format!(
-        "- Your final message is your result. It goes back to whoever started you, so make it complete and self-contained.\n\
+        "{place}\
+         - Your final message is your result. It goes back to whoever started you, so make it complete and self-contained.\n\
          {how}\
          - Do not push, open pull requests or deploy unless your task says to.\n"
     )
@@ -319,6 +324,9 @@ mod tests {
         let git = WorkspaceSpec::Git { url: "https://x/y.git".into(), rev: None };
         let diff = results_brief(&git, true);
         assert!(diff.contains("goes back by itself as one diff") && diff.contains("change no files, and put the whole answer"), "{diff}");
+        let ws = results_brief(&WorkspaceSpec::named("shop"), true);
+        assert!(ws.contains("workspace \"shop\"") && ws.contains("MITO.md") && ws.contains("one diff"), "{ws}");
+        assert!(!diff.contains("MITO.md"));
         // Nothing records the changes: they must be in the message, or they are lost.
         assert!(results_brief(&git, false).contains("output of `git diff`"));
         // No repository: files written there go nowhere.
