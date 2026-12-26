@@ -2386,7 +2386,7 @@ dependencies = [
 
 [[package]]
 name = "mito-coordinator"
-version = "0.1.13"
+version = "0.1.14"
 dependencies = [
  "anyhow",
  "axum",
@@ -2409,7 +2409,7 @@ dependencies = [
 
 [[package]]
 name = "mito-desktop"
-version = "0.1.13"
+version = "0.1.14"
 dependencies = [
  "anyhow",
  "mito-coordinator",
@@ -2430,7 +2430,7 @@ dependencies = [
 
 [[package]]
 name = "mito-proto"
-version = "0.1.13"
+version = "0.1.14"
 dependencies = [
  "chrono",
  "serde",
@@ -2440,7 +2440,7 @@ dependencies = [
 
 [[package]]
 name = "mito-runtime"
-version = "0.1.13"
+version = "0.1.14"
 dependencies = [
  "anyhow",
  "mito-coordinator",
@@ -2455,7 +2455,7 @@ dependencies = [
 
 [[package]]
 name = "mito-worker"
-version = "0.1.13"
+version = "0.1.14"
 dependencies = [
  "anyhow",
  "base64 0.22.1",

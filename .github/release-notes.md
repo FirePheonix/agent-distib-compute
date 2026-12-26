@@ -2,13 +2,11 @@ Mitochondria turns your laptops, desktops and Android phone into one network for
 
 ## New in this release
 
-- **Workspaces.** Pick a folder on your main computer, with one project or several, and every device can work on it. Each device keeps its own copy and only downloads what changed, uncommitted work included. No GitHub needed, and no starting from an empty folder.
-- **Changes come back to the workspace.** What an agent changes on any device waits there as a diff. Apply it from the computer or the phone: changes from several devices are merged, and if the same lines changed, nothing is touched and it says so.
-- **`MITO.md`** at the top of the folder makes it a workspace and holds your notes; every agent reads it first.
-- **The phone shows diffs**, with a button to apply them.
-- Claude Code and other agents started inside a workspace send their helpers into it by themselves.
+- **Changes can apply themselves.** Turn it on for a workspace, on the computer or the phone, and what a job changed goes straight into the folder when it succeeds. Off by default.
+- **Clashes get combined.** If the same lines changed in the meantime, an agent gets both versions and combines them. If that doesn't fit either, it waits for you and says why.
+- **Undo** takes one job's changes out of the folder and keeps later ones, from the computer, the phone or with `mito undo`.
 
-Make one under **Workspaces** in the desktop app, or with `mito workspace init`. Update the app on the phone and on your computers first: older ones can't take jobs in a workspace.
+From 0.1.13: **workspaces**. Pick a folder with your projects under **Workspaces** in the desktop app, and every device can work on it.
 
 Licensed under Apache-2.0.
 
