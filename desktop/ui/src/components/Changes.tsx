@@ -1,7 +1,9 @@
 import { useEffect, useState } from "react";
-import { jobs as jobApi } from "../lib/api";
+import { jobs as jobApi, workspaces as wsApi } from "../lib/api";
+import { useStore } from "../lib/store";
 import { errorText } from "../lib/transport";
 import type { JobChanges } from "../lib/types";
+import { Button } from "./ui";
 
 const decode = (c: JobChanges) => {
   if (!c.base64) return c.patch;
@@ -15,7 +17,24 @@ const decode = (c: JobChanges) => {
 
 const MAX_LINES = 4000;
 
-export function ChangesView({ jobId, live }: { jobId: string; live: boolean }) {
+/** Puts a finished job's changes into its workspace's folder. */
+function ApplyButton({ jobId, workspace }: { jobId: string; workspace: string }) {
+  const { toast, fail } = useStore();
+  const [state, setState] = useState<"checking" | "waiting" | "busy" | "applied">("checking");
+  useEffect(() => {
+    let dead = false;
+    wsApi.changes(workspace).then((l) => { if (!dead) setState(l.find((x) => x.job_id === jobId)?.applied_ms ? "applied" : "waiting"); }).catch(() => { if (!dead) setState("waiting"); });
+    return () => { dead = true; };
+  }, [jobId, workspace]);
+  if (state === "applied") return <span className="ml-auto text-xs text-ok">In {workspace}</span>;
+  const go = async () => {
+    setState("busy");
+    try { await wsApi.apply(jobId); setState("applied"); toast(`Applied to ${workspace}`); } catch (e) { setState("waiting"); fail(e); }
+  };
+  return <span className="ml-auto"><Button variant="primary" disabled={state !== "waiting"} onClick={go}>{state === "busy" ? "Applying…" : `Apply to ${workspace}`}</Button></span>;
+}
+
+export function ChangesView({ jobId, live, workspace }: { jobId: string; live: boolean; workspace?: string }) {
   const [c, setC] = useState<JobChanges | null>(null);
   const [err, setErr] = useState<string | null>(null);
   useEffect(() => {
@@ -27,7 +46,7 @@ export function ChangesView({ jobId, live }: { jobId: string; live: boolean }) {
     return () => { dead = true; clearInterval(t); };
   }, [jobId, live]);
 
-  if (err) return <p className="p-4 text-muted">{/404|not found/i.test(err) ? "No changes were recorded. Only jobs in a git workspace have them." : err}</p>;
+  if (err) return <p className="p-4 text-muted">{/404|not found/i.test(err) ? "No changes were recorded. Only jobs in a workspace or a git repository have them." : err}</p>;
   if (!c) return <p className="p-4 text-muted">Loading changes</p>;
   if (c.summary.too_large) return <div className="p-4"><p className="text-muted">The patch is too large to show.</p><pre className="mt-2 font-mono text-xs">{c.stat}</pre></div>;
   const lines = decode(c).split("\n");
@@ -38,7 +57,8 @@ export function ChangesView({ jobId, live }: { jobId: string; live: boolean }) {
         <span>{c.summary.files} file{c.summary.files === 1 ? "" : "s"}</span>
         <span className="text-ok">+{c.summary.insertions}</span>
         <span className="text-bad">-{c.summary.deletions}</span>
-        {c.base && <span className="ml-auto font-mono text-xs text-faint">base {c.base.slice(0, 8)}</span>}
+        {workspace && !live && c.summary.files > 0 && <ApplyButton jobId={jobId} workspace={workspace} />}
+        {c.base && !workspace && <span className="ml-auto font-mono text-xs text-faint">base {c.base.slice(0, 8)}</span>}
       </div>
       <pre className="p-0 font-mono text-xs leading-[18px]">
         {lines.slice(0, MAX_LINES).map((l, i) => {

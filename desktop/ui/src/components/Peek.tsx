@@ -6,6 +6,7 @@ import { navigate, type Page } from "../lib/router";
 import { useStore } from "../lib/store";
 import type { Job, Session } from "../lib/types";
 import { errorText } from "../lib/transport";
+import { workspaceOf } from "../lib/api";
 import { ChangesView } from "./Changes";
 import { AgentChip, DeviceChip } from "./jobparts";
 import { TerminalView, TranscriptView, useThreadLog } from "./Transcript";
@@ -92,7 +93,7 @@ export function JobPeek({ jobId, full, page = "jobs", session }: { jobId: string
         {cur === "summary" && <SummaryTab job={job} session={session} log={log} focusId={shownId} onFocus={setFocusId} />}
         {cur === "transcript" && <TranscriptView log={log} />}
         {cur === "terminal" && <TerminalView job={job} log={log} />}
-        {cur === "changes" && <ChangesView jobId={job.id} live={active} />}
+        {cur === "changes" && <ChangesView jobId={job.id} live={active} workspace={workspaceOf(job.spec.workspace)} />}
         {cur === "details" && <DetailsTab job={job} />}
       </div>
       {session && <Composer session={session} onSent={(id) => { void refresh(); navigate("sessions", id); }} />}
