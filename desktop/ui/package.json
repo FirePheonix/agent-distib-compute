@@ -9,7 +9,7 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
-    "check": "node --experimental-strip-types src/lib/pressure.check.ts && node --experimental-strip-types src/lib/tour.check.ts && node --experimental-strip-types src/lib/signin.check.ts && node --experimental-strip-types src/lib/agentPrompt.check.ts && node --experimental-strip-types src/lib/anatomy.check.ts"
+    "check": "node --experimental-strip-types src/lib/pressure.check.ts && node --experimental-strip-types src/lib/tour.check.ts && node --experimental-strip-types src/lib/signin.check.ts && node --experimental-strip-types src/lib/agentPrompt.check.ts && node --experimental-strip-types src/lib/anatomy.check.ts && node --experimental-strip-types src/lib/scheduleTime.check.ts"
   },
   "dependencies": {
     "@fontsource-variable/bricolage-grotesque": "5.3.2",
