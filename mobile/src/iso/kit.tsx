@@ -11,6 +11,7 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { View } from "react-native";
 import Svg, { Circle, G, Line, Path, Polygon, Rect, Text as SvgText } from "react-native-svg";
+import { BrandArt, type Brand } from "../brandMarks";
 import { mix } from "../color";
 import { useReducedMotion } from "../Pixel";
 import { useTheme } from "../theme";
@@ -142,15 +143,9 @@ export function Flat({ x0, y0, x1, y1, z, fill, stroke, dashed }: { x0: number; 
 
 export type CubeState = "work" | "idle" | "done" | "ghost";
 
-/** An agent's mark on a cube: its monogram in its own colour (the desktop
- *  shows the agents' logos; the phone keeps its monograms, as in its lists). */
-export type Mark = { letter: string; color: string };
-export const MARK: Record<"claudecode" | "codex" | "gemini" | "opencode", Mark> = {
-  claudecode: { letter: "C", color: "#D97757" },
-  codex: { letter: "X", color: "#10A37F" },
-  gemini: { letter: "G", color: "#4796E3" },
-  opencode: { letter: "O", color: "#8a8a92" },
-};
+/** An agent's logo on a cube. */
+export type Mark = Brand;
+export const MARK: Record<"claudecode" | "codex" | "gemini" | "opencode", Mark> = { claudecode: "claude", codex: "codex", gemini: "gemini", opencode: "opencode" };
 
 /** An agent: a cube in its own tint with its mark on top. */
 export function Cube({ at: [x, y, z], size = 1.8, tint, logo, state = "idle", opacity = 1 }: {
@@ -180,7 +175,7 @@ export function Cube({ at: [x, y, z], size = 1.8, tint, logo, state = "idle", op
         {state === "done" ? (
           <Path d={`M ${L * 0.3} ${L * 0.52} L ${L * 0.45} ${L * 0.66} L ${L * 0.72} ${L * 0.36}`} stroke={OK} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" fill="none" />
         ) : logo ? (
-          <SvgText x={L / 2} y={L * 0.68} textAnchor="middle" fontSize={L * 0.5} fontWeight="700" fill={ink ? c.bg : logo.color}>{logo.letter}</SvgText>
+          <G transform={`translate(${L * 0.24} ${L * 0.24}) scale(${(L * 0.52) / 24})`}><BrandArt kind={logo} ink={ink ? c.bg : c.hi} /></G>
         ) : null}
         {state === "work" && (
           <Circle cx={L / 2} cy={L / 2} r={L * 0.42} fill="none" stroke={ink ? c.bg : t} strokeWidth={1.4} strokeDasharray={`${L * 0.55} ${L * 2.2}`} strokeLinecap="round" transform={`rotate(${spin.toFixed(1)} ${L / 2} ${L / 2})`} />
