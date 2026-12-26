@@ -6,7 +6,7 @@ import { Keyboard } from "react-native";
 
 /** The keyboard's height above the navigation bar; 0 while it is closed. */
 export function useKeyboardHeight(): number {
-  const [height, setHeight] = useState(() => Keyboard.metrics()?.height ?? 0);
+  const [height, setHeight] = useState(() => Keyboard.metrics?.()?.height ?? 0);
   useEffect(() => {
     const up = Keyboard.addListener("keyboardDidShow", (e) => setHeight(Math.max(0, e.endCoordinates.height)));
     const down = Keyboard.addListener("keyboardDidHide", () => setHeight(0));
