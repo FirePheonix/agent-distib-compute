@@ -150,7 +150,7 @@ flowchart LR
 A job asks for `resources.mem_mb` (default 256; 768 for Claude Code). For each eligible device, the scheduler computes the room it has as the smaller of:
 
 - **committed**: total RAM, minus what the device keeps for itself (`reserve_mb`: 1/8 of RAM, and at least 768 MB on phones), minus every reservation already placed there;
-- **live**: what the OS reports as available right now, minus the reserve, minus jobs placed in the last 15 s whose memory has not shown up yet.
+- **live**: what the OS reports as available right now, minus a floor of 768 MB, minus jobs placed in the last 15 s whose memory has not shown up yet.
 
 When the device's owner picks an amount to share, the device keeps only a 768 MB floor and gives the rest it has free.
 

@@ -10,7 +10,7 @@
 //! * **committed** — usable RAM (total minus the device's own reserve) minus
 //!   every reservation already placed there. Conservative: assumes each job
 //!   uses all it asked for.
-//! * **live** — what the OS reports as available right now, minus the reserve,
+//! * **live** — what the OS reports as available right now, minus a small floor,
 //!   minus reservations of jobs placed in the last few seconds whose memory may
 //!   not show up yet. This catches memory used by things Mitochondria does not run
 //!   (a browser on the laptop, apps on the phone).
@@ -69,7 +69,10 @@ pub fn capacity(c: &Candidate, now_ms: i64) -> Capacity {
     let committed_disk: u64 = c.active.iter().map(|j| j.disk_mb).sum();
     let ramping: u64 = c.active.iter().filter(|j| now_ms - j.placed_ms < RAMP_MS).map(|j| j.mem_mb).sum();
     let by_commit = usable_mb.saturating_sub(committed_mb);
-    let by_live = c.resources.mem_available_mb.saturating_sub(reserve).saturating_sub(ramping);
+    // The reserve is the owner's share of the whole machine, and what they are
+    // running is already missing from the free memory: taking all of it off
+    // again left a busy 16 GB laptop with 0 MB for jobs, for good. A floor is enough.
+    let by_live = c.resources.mem_available_mb.saturating_sub(reserve.min(mito_proto::SHARE_FLOOR_MB)).saturating_sub(ramping);
     let cpus = (c.resources.cpu_cores.max(1) as f32).min(share.cpus.unwrap_or(f32::MAX)).max(0.0);
     let schedulable_disk_mb = (c.resources.disk_total_mb > 0).then(|| {
         let free = c.resources.disk_available_mb.saturating_sub(DISK_FLOOR_MB).saturating_sub(committed_disk);
@@ -339,12 +342,26 @@ mod tests {
     }
 
     #[test]
+    fn a_laptop_in_use_still_takes_a_job_that_fits_its_free_memory() {
+        // DESKTOP-O90DPE1 as it reported itself: 15.7 GB, 1.7 GB free. A scheduled
+        // 64 MB command waited in the queue for the free memory to pass 2 GB.
+        let mut laptop = info("laptop", Platform::Windows);
+        laptop.reserve_mb = 2010;
+        let r = res(16_080, 1_741);
+        assert_eq!(capacity(&cand(&laptop, &r), 0).schedulable_mb, 1_741 - 768);
+        assert!(place(&spec(64), &[cand(&laptop, &r)], 0, None).is_ok());
+        // Not to the last megabyte, and never more than its reserve allows in all.
+        assert!(place(&spec(1_200), &[cand(&laptop, &r)], 0, None).is_err());
+        assert_eq!(capacity(&cand(&laptop, &res(16_080, 16_000)), 0).schedulable_mb, 16_080 - 2010);
+    }
+
+    #[test]
     fn a_phone_gives_the_memory_its_owner_chose() {
         // CPH2737 as it reported itself: 7.3 GB, 2.8 GB free, a third kept back.
         let mut phone = info("phone", Platform::Android);
         phone.reserve_mb = 2491;
         let mut r = res(7474, 2836);
-        assert_eq!(capacity(&cand(&phone, &r), 0).schedulable_mb, 345);
+        assert_eq!(capacity(&cand(&phone, &r), 0).schedulable_mb, 2836 - mito_proto::SHARE_FLOOR_MB);
         r.share.mem_mb = Some(2048);
         assert_eq!(capacity(&cand(&phone, &r), 0).schedulable_mb, 2048);
         r.mem_available_mb = 1500;
