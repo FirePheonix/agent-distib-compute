@@ -28,11 +28,14 @@ export default function Jobs() {
   const [refreshing, setRefreshing] = useState(false);
   const now = useNow(1000);
   const [scheduled, setScheduled] = useState<number>();
+  const [toApply, setToApply] = useState<number>();
 
   // The number of active schedules, fetched when the tab is shown and on pull; left out if it can't be had.
   const countScheduled = useCallback(async () => {
     const list = await api?.schedules().catch(() => undefined);
     setScheduled(list?.filter((x) => x.state === "active").length);
+    const spaces = await api?.workspaces().catch(() => undefined);
+    setToApply(spaces?.reduce((n, w) => n + w.waiting, 0));
   }, [api]);
   useFocusEffect(useCallback(() => { countScheduled(); }, [countScheduled]));
 
@@ -50,13 +53,17 @@ export default function Jobs() {
         <RefreshControl refreshing={refreshing} onRefresh={async () => { setRefreshing(true); await Promise.all([refresh().catch(() => {}), countScheduled()]); setRefreshing(false); }} />
       }
       ListHeaderComponent={
-        <Row onPress={() => router.push("/schedules")}>
-          <View style={s.line}>
-            <Text style={[s.name, { color: t.text, flex: 1 }]}>Scheduled</Text>
-            {scheduled ? <Text style={[s.small, { color: t.muted }]}>{scheduled} active</Text> : null}
-            <Text style={{ color: t.faint, fontSize: 18 }}>›</Text>
-          </View>
-        </Row>
+        <>
+          {([["/workspaces", "Workspaces", toApply ? `${toApply} to apply` : ""], ["/schedules", "Scheduled", scheduled ? `${scheduled} active` : ""]] as const).map(([to, title, note]) => (
+            <Row key={to} onPress={() => router.push(to)}>
+              <View style={s.line}>
+                <Text style={[s.name, { color: t.text, flex: 1 }]}>{title}</Text>
+                {note ? <Text style={[s.small, { color: t.muted }]}>{note}</Text> : null}
+                <Text style={{ color: t.faint, fontSize: 18 }}>›</Text>
+              </View>
+            </Row>
+          ))}
+        </>
       }
       ListEmptyComponent={
         <View style={{ padding: 32, alignItems: "center", gap: 8 }}>
