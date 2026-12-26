@@ -2,6 +2,8 @@
 // with sticky-looking headers, hairline rows, quiet metadata.
 import { useEffect, useState, type ReactNode } from "react";
 import { Pressable, StyleSheet, Text, View, type ViewStyle } from "react-native";
+import Svg from "react-native-svg";
+import { BRAND_TILE, BrandArt, isBrand } from "./brandMarks";
 import { useTheme } from "./theme";
 import { jobLabel, jobLine, segments, summary, type SegKind } from "./memory";
 import type { DeviceView, Job } from "./types";
@@ -49,29 +51,24 @@ export function Badge({ label }: { label: string }) {
   );
 }
 
-/** Brand colours belong to agent marks only. */
-const AGENT_COLORS: Record<string, { bg: string; letter: string }> = {
-  claude: { bg: "#D97757", letter: "C" },
-  codex: { bg: "#10A37F", letter: "X" },
-  gemini: { bg: "#4796E3", letter: "G" },
-  opencode: { bg: "#6b6b66", letter: "O" },
-  aider: { bg: "#22a55a", letter: "A" },
-};
-
-/** A small monogram chip in the agent's brand colour; a plain terminal mark when there is no agent. */
+/** An agent's own logo (or Ubuntu's) on a small tile; a plain terminal mark when there is none. */
 export function AgentMark({ agent, size = 28 }: { agent?: string | null; size?: number }) {
   const t = useTheme();
-  const c = agent ? AGENT_COLORS[agent] : undefined;
-  if (!c) {
+  const tile = { width: size, height: size, borderRadius: size * 0.26, alignItems: "center", justifyContent: "center" } as const;
+  const plain = { backgroundColor: t.btnBg, borderWidth: StyleSheet.hairlineWidth, borderColor: t.border2 };
+  if (!isBrand(agent)) {
     return (
-      <View style={{ width: size, height: size, borderRadius: size * 0.26, backgroundColor: t.btnBg, borderWidth: StyleSheet.hairlineWidth, borderColor: t.border2, alignItems: "center", justifyContent: "center" }}>
-        <Text style={{ color: t.text2, fontSize: size * 0.42, fontWeight: "700", fontFamily: "monospace" }}>{">_"}</Text>
+      <View style={[tile, plain]}>
+        <Text style={{ color: t.text2, fontSize: size * 0.42, fontWeight: "700", fontFamily: "monospace" }}>{agent ? agent[0].toUpperCase() : ">_"}</Text>
       </View>
     );
   }
+  const own = BRAND_TILE[agent];
+  // Codex's mark carries its own margin.
+  const art = size * (agent === "codex" ? 0.96 : 0.62);
   return (
-    <View style={{ width: size, height: size, borderRadius: size * 0.26, backgroundColor: c.bg, alignItems: "center", justifyContent: "center" }}>
-      <Text style={{ color: "#ffffff", fontSize: size * 0.46, fontWeight: "700" }}>{c.letter}</Text>
+    <View style={[tile, own ? { backgroundColor: own } : plain]}>
+      <Svg width={art} height={art} viewBox="0 0 24 24"><BrandArt kind={agent} ink={t.text} /></Svg>
     </View>
   );
 }
