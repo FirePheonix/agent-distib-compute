@@ -1,5 +1,5 @@
-import { router } from "expo-router";
-import { useState } from "react";
+import { router, useFocusEffect } from "expo-router";
+import { useCallback, useState } from "react";
 import { RefreshControl, SectionList, Text, View } from "react-native";
 import { Page } from "../../Page";
 import { useStore } from "../../store";
@@ -24,9 +24,17 @@ const ORDER = [
 
 export default function Jobs() {
   const t = useTheme();
-  const { jobs, refresh, deviceName } = useStore();
+  const { jobs, api, refresh, deviceName } = useStore();
   const [refreshing, setRefreshing] = useState(false);
   const now = useNow(1000);
+  const [scheduled, setScheduled] = useState<number>();
+
+  // The number of active schedules, fetched when the tab is shown and on pull; left out if it can't be had.
+  const countScheduled = useCallback(async () => {
+    const list = await api?.schedules().catch(() => undefined);
+    setScheduled(list?.filter((x) => x.state === "active").length);
+  }, [api]);
+  useFocusEffect(useCallback(() => { countScheduled(); }, [countScheduled]));
 
   const sections = ORDER.map(([key, title]) => ({ key, title, data: jobs.filter((j) => group(j) === key) })).filter((x) => x.data.length);
 
@@ -39,7 +47,16 @@ export default function Jobs() {
       keyExtractor={(j) => j.id}
       stickySectionHeadersEnabled
       refreshControl={
-        <RefreshControl refreshing={refreshing} onRefresh={async () => { setRefreshing(true); await refresh().catch(() => {}); setRefreshing(false); }} />
+        <RefreshControl refreshing={refreshing} onRefresh={async () => { setRefreshing(true); await Promise.all([refresh().catch(() => {}), countScheduled()]); setRefreshing(false); }} />
+      }
+      ListHeaderComponent={
+        <Row onPress={() => router.push("/schedules")}>
+          <View style={s.line}>
+            <Text style={[s.name, { color: t.text, flex: 1 }]}>Scheduled</Text>
+            {scheduled ? <Text style={[s.small, { color: t.muted }]}>{scheduled} active</Text> : null}
+            <Text style={{ color: t.faint, fontSize: 18 }}>›</Text>
+          </View>
+        </Row>
       }
       ListEmptyComponent={
         <View style={{ padding: 32, alignItems: "center", gap: 8 }}>
