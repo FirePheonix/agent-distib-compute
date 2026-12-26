@@ -1,6 +1,6 @@
 import { Play, Terminal, Timer } from "lucide-react";
-import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from "react";
-import { jobs as jobApi, schedules as schedApi } from "../lib/api";
+import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { inWorkspace, jobs as jobApi, schedules as schedApi, workspaces as wsApi } from "../lib/api";
 import { AGENT_KINDS, agentName, gb } from "../lib/format";
 import { navigate } from "../lib/router";
 import { describe, toTiming, type Interval, type When } from "../lib/scheduleTime";
@@ -116,21 +116,60 @@ function AgentPicker({ agents, online, value, onChange }: { agents: string[]; on
   );
 }
 
+const LAST = "mito-workspace";
+
+/** Where the work happens: a workspace (the last one used, else the first), a repository, or an empty folder. */
+function useWhere() {
+  const [list, setList] = useState<string[]>([]);
+  const [ws, setWs] = useState("");
+  const [repo, setRepo] = useState("");
+  useEffect(() => {
+    let dead = false;
+    wsApi.list().then((all) => {
+      const names = all.filter((w) => !w.missing).map((w) => w.name);
+      if (dead || !names.length) return;
+      setList(names);
+      const last = localStorage.getItem(LAST);
+      setWs(last === "" ? "" : last && names.includes(last) ? last : names[0]);
+    }).catch(() => { /* the picker shows the other choices */ });
+    return () => { dead = true; };
+  }, []);
+  const url = ws ? `mito:${ws}` : repo.trim();
+  return {
+    url, workspace: ws ? inWorkspace(ws) : repo.trim() ? { type: "git", url: repo.trim() } : { type: "isolated" },
+    remember: () => { if (list.length) localStorage.setItem(LAST, ws); },
+    fields: (
+      <>
+        {list.length > 0 && (
+          <Field label="Workspace">
+            <Select value={ws} onChange={(e) => setWs(e.target.value)}>
+              {list.map((n) => <option key={n} value={n}>{n}</option>)}
+              <option value="">None</option>
+            </Select>
+          </Field>
+        )}
+        {!ws && <Field label="Git repository (optional)"><Input value={repo} onChange={(e) => setRepo(e.target.value)} placeholder="https://github.com/you/app" spellCheck={false} /></Field>}
+      </>
+    ),
+  };
+}
+
 function NewSession({ opts, onClose }: { opts: NewSessionOpts; onClose: () => void }) {
   const { fail, toast, refresh } = useStore();
   const { online, agents } = useDeviceOptions();
   const [agent, setAgent] = useState(opts.agent ?? "claude");
   const [prompt, setPrompt] = useState(opts.prompt ?? "");
   const [device, setDevice] = useState(opts.device ?? "");
-  const [repo, setRepo] = useState("");
+  const where = useWhere();
   const [timeout, setTimeoutSecs] = useState("1800");
   const [busy, setBusy] = useState(false);
 
   const submit = async () => {
     if (!prompt.trim()) return;
+    where.remember();
     setBusy(true);
     try {
-      const j = await jobApi.startAgent({ agent, prompt: prompt.trim(), device: device || undefined, repo: repo.trim() || undefined, timeout_secs: Number(timeout) || undefined });
+      const j = await jobApi.startAgent({ agent, prompt: prompt.trim(), device: device || undefined, repo: where.url || undefined, timeout_secs: Number(timeout) || undefined });
       onClose();
       toast(`${agentName(agent)} is on it`);
       navigate("jobs", j.id);
@@ -158,7 +197,7 @@ function NewSession({ opts, onClose }: { opts: NewSessionOpts; onClose: () => vo
           </Field>
           <Field label="Time limit (seconds)"><Input type="number" min={1} value={timeout} onChange={(e) => setTimeoutSecs(e.target.value)} /></Field>
         </div>
-        <Field label="Git repository (optional)"><Input value={repo} onChange={(e) => setRepo(e.target.value)} placeholder="https://github.com/you/app" spellCheck={false} /></Field>
+        {where.fields}
       </div>
     </Modal>
   );
@@ -234,7 +273,7 @@ function NewSchedule({ onClose }: { onClose: () => void }) {
   const [agent, setAgent] = useState("claude");
   const [prompt, setPrompt] = useState("");
   const [script, setScript] = useState("");
-  const [repo, setRepo] = useState("");
+  const where = useWhere();
   const [device, setDevice] = useState("");
   const [repeat, setRepeat] = useState<Repeat>("once");
   const [once, setOnce] = useState<"hour" | "tonight" | "tomorrow" | "pick">("hour");
@@ -257,6 +296,7 @@ function NewSchedule({ onClose }: { onClose: () => void }) {
     const t = toTiming(when, new Date());
     if (busy || !text) return;
     if ("error" in t) return fail(t.error);
+    where.remember();
     setBusy(true);
     // The coordinator stores this as it is, so an agent gets here what POST /api/agents
     // would give it: its usual memory, and no silent second run if its device is lost.
@@ -265,7 +305,7 @@ function NewSchedule({ onClose }: { onClose: () => void }) {
       resources: { mem_mb: what === "command" ? 256 : agent === "claude" ? 768 : 512, cpu: 1 },
       limits: {},
       placement: device ? { device } : {},
-      workspace: repo.trim() ? { type: "git", url: repo.trim() } : { type: "isolated" },
+      workspace: where.workspace,
       ...(what === "agent" ? { max_retries: 0 } : {}),
     };
     const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -296,7 +336,7 @@ function NewSchedule({ onClose }: { onClose: () => void }) {
         ) : (
           <Field label="Command"><Textarea className="font-mono" value={script} onChange={(e) => setScript(e.target.value)} placeholder="cargo test --release" spellCheck={false} /></Field>
         )}
-        <Field label="Git repository (optional)"><Input value={repo} onChange={(e) => setRepo(e.target.value)} placeholder="https://github.com/you/app" spellCheck={false} /></Field>
+        {where.fields}
         <Field label="Device">
           <Select value={device} onChange={(e) => setDevice(e.target.value)}>
             <option value="">Automatic</option>
