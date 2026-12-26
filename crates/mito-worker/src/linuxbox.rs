@@ -33,6 +33,9 @@ pub struct BoxConfig {
 /// `/root/.local/bin` first: where Claude Code's own installer puts it.
 pub const GUEST_PATH: &str = "/root/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
 
+/// Where the box sees the worker's record of a job's starting files.
+pub const RECORD: &str = "/mito-record";
+
 /// Guest directories agent installers put their programs in: npm's global
 /// bin (Node lives in /usr/local), the distribution's, and the per-user ones.
 const AGENT_DIRS: &[&str] = &["/usr/local/bin", "/root/.local/bin", "/usr/bin", "/root/.npm-global/bin", "/root/.opencode/bin"];
@@ -82,6 +85,25 @@ impl BoxConfig {
     pub fn argv_args(&self, argv: &[String], ws: &Path) -> Result<Vec<OsString>, String> {
         let mut a = self.base_args(ws)?;
         a.extend(argv.iter().map(OsString::from));
+        Ok(a)
+    }
+
+    /// The command that runs the box's git with `record`, the worker's own
+    /// repository on the host, at [`RECORD`]. The phone itself has no git.
+    pub fn git_command(&self, args: &[&str], ws: &Path, record: &Path) -> Result<tokio::process::Command, String> {
+        Ok(self.wrap(self.git_args(args, ws, record)?))
+    }
+
+    fn git_args(&self, args: &[&str], ws: &Path, record: &Path) -> Result<Vec<OsString>, String> {
+        if record.to_string_lossy().contains(':') {
+            return Err(format!("the path {} contains ':', which the Linux box can't mount", record.display()));
+        }
+        let mut a = self.base_args(ws)?;
+        let mut bind = record.as_os_str().to_owned();
+        bind.push(":");
+        bind.push(RECORD);
+        a.extend(["-b".into(), bind, "git".into()]);
+        a.extend(args.iter().map(OsString::from));
         Ok(a)
     }
 
@@ -756,5 +778,16 @@ mod tests {
             assert!(crosses_symlink(&d, &d.join("l/etc/passwd")));
         }
         fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn its_git_sees_the_workspace_and_the_workers_record() {
+        let b = BoxConfig { dir: "/data/box".into(), proot: "/lib/libproot.so".into(), loader: None };
+        let a = b.git_args(&["--git-dir=/mito-record", "write-tree"], Path::new("/data/ws/j1"), Path::new("/data/snapshots/j1")).unwrap();
+        let a: Vec<String> = a.iter().map(|s| s.to_string_lossy().into_owned()).collect();
+        assert!(a.windows(2).any(|w| w == ["-b", "/data/ws/j1:/workspace"]), "{a:?}");
+        assert!(a.windows(2).any(|w| w == ["-b", "/data/snapshots/j1:/mito-record"]), "{a:?}");
+        assert_eq!(&a[a.len() - 3..], ["git", "--git-dir=/mito-record", "write-tree"]);
+        assert!(b.git_args(&[], Path::new("/ws"), Path::new("/a:b")).is_err());
     }
 }
