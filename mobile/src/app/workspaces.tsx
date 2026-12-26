@@ -1,6 +1,6 @@
 import { router, useFocusEffect } from "expo-router";
 import { useCallback, useState } from "react";
-import { RefreshControl, SectionList, Text, View } from "react-native";
+import { Alert, RefreshControl, SectionList, Switch, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useStore } from "../store";
 import { ago, useTheme } from "../theme";
@@ -29,6 +29,17 @@ export default function Workspaces() {
     return () => clearInterval(id);
   }, [load]));
 
+  const setAuto = (w: Workspace, on: boolean) => {
+    const go = async () => {
+      try { await api!.setWorkspaceAuto(w.name, on); await load(); } catch (e) { Alert.alert("Could not change it", String(e)); }
+    };
+    if (!on) return void go();
+    Alert.alert(`Apply changes to ${w.name} by themselves?`, "When a job succeeds, its changes go straight into the folder on your main computer. If the same lines changed there, an agent combines both. You can undo each one.", [
+      { text: "Cancel", style: "cancel" },
+      { text: "Turn on", onPress: go },
+    ]);
+  };
+
   return (
     <SectionList
       style={{ backgroundColor: t.bg }}
@@ -47,6 +58,10 @@ export default function Workspaces() {
         <View style={{ padding: 16, gap: 2, backgroundColor: t.bg }}>
           <Text style={{ color: t.text, fontWeight: "600", fontSize: 16 }}>{w.name}</Text>
           <Text style={{ color: t.muted, fontSize: 12.5 }}>{w.missing ? "Its folder is gone from the main computer." : w.projects.length ? w.projects.join(", ") : w.path}</Text>
+          <View style={[s.line, { marginTop: 8 }]}>
+            <Text style={{ color: t.text, flex: 1 }}>Apply changes by themselves</Text>
+            <Switch value={!!w.auto} onValueChange={(on) => setAuto(w, on)} />
+          </View>
         </View>
       )}
       renderSectionFooter={({ section: w }) => w.data.length ? null : <Text style={{ color: t.faint, paddingHorizontal: 16, paddingBottom: 12, fontSize: 13 }}>No changes from your devices yet.</Text>}
@@ -54,11 +69,12 @@ export default function Workspaces() {
         <Row onPress={() => router.push({ pathname: "/job/[id]", params: { id: c.job_id } })}>
           <View style={s.line}>
             <Text style={[s.name, { color: t.text, flex: 1 }]} numberOfLines={1}>{c.title}</Text>
-            <Badge label={c.applied_ms ? "applied" : "to apply"} />
+            <Badge label={c.applied_ms ? "applied" : c.closed ? "closed" : "to apply"} />
           </View>
           <Text style={[s.small, { color: t.muted }]}>
             {[c.device, c.finished_ms ? ago(c.finished_ms) : "", `${c.changes.files} file${c.changes.files === 1 ? "" : "s"}`].filter(Boolean).join(" · ")} +{c.changes.insertions} -{c.changes.deletions}
           </Text>
+          {c.note ? <Text style={[s.small, { color: c.closed ? t.faint : t.red }]}>{c.note}</Text> : null}
         </Row>
       )}
     />
