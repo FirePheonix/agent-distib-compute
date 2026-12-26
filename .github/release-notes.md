@@ -2,13 +2,13 @@ Mitochondria turns your laptops, desktops and Android phone into one network for
 
 ## New in this release
 
-- **Schedule tasks from the app.** Run a command or a coding agent later, once or on a repeat (every day, weekdays, every week, every few hours). On the phone it's **When** in a new job, with the list under Jobs → **Scheduled**. On the computer it's **New schedule** on the Schedules page.
-- **The phone's work comes back as a diff.** Agents in the phone's Linux box can now return their file changes for review, like agents on computers.
-- **Agents pick how to answer.** Asked to change something, an agent edits the files and they come back as one diff. Asked a question or for a review, it changes nothing and answers in its message.
-- **A computer in use takes jobs again.** A laptop with less than about 2 GB free was treated as having no room at all, so jobs and scheduled runs waited in the queue.
-- **Real logos in the phone app** for Claude Code, Codex, Gemini, OpenCode and Ubuntu.
+- **Workspaces.** Pick a folder on your main computer, with one project or several, and every device can work on it. Each device keeps its own copy and only downloads what changed, uncommitted work included. No GitHub needed, and no starting from an empty folder.
+- **Changes come back to the workspace.** What an agent changes on any device waits there as a diff. Apply it from the computer or the phone: changes from several devices are merged, and if the same lines changed, nothing is touched and it says so.
+- **`MITO.md`** at the top of the folder makes it a workspace and holds your notes; every agent reads it first.
+- **The phone shows diffs**, with a button to apply them.
+- Claude Code and other agents started inside a workspace send their helpers into it by themselves.
 
-Update the app on the phone and on your computers to get all of these.
+Make one under **Workspaces** in the desktop app, or with `mito workspace init`. Update the app on the phone and on your computers first: older ones can't take jobs in a workspace.
 
 Licensed under Apache-2.0.
 

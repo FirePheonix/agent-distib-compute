@@ -1,6 +1,6 @@
 [package]
 name = "mito-daemon"
-version = "0.1.12"
+version = "0.1.13"
 edition = "2024"
 license.workspace = true
 description = "mitod: the Mitochondria background service with a local control API for the desktop app"
@@ -20,6 +20,6 @@ serde_json = "1.0.157"
 tokio = { version = "1.54.2", features = ["full"] }
 tracing = "0.1.45"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
-mito-proto = { version = "0.1.12", path = "../mito-proto" }
-mito-runtime = { version = "0.1.12", path = "../mito-runtime" }
-mito-worker = { version = "0.1.12", path = "../mito-worker" }
+mito-proto = { version = "0.1.13", path = "../mito-proto" }
+mito-runtime = { version = "0.1.13", path = "../mito-runtime" }
+mito-worker = { version = "0.1.13", path = "../mito-worker" }

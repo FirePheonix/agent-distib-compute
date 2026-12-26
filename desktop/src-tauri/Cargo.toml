@@ -1,6 +1,6 @@
 [package]
 name = "mito-desktop"
-version = "0.1.12"
+version = "0.1.13"
 edition = "2024"
 license = "MIT"
 description = "Mitochondria desktop app: share this computer, watch and run jobs across your devices"
