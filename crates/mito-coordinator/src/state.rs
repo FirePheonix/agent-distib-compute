@@ -215,6 +215,7 @@ pub struct Coordinator {
     pub(crate) continuing: Mutex<()>,
     admin_token: String,
     pub schedules: crate::schedules::Schedules,
+    pub workspaces: crate::workspaces::Workspaces,
     pub config: Config,
     /// Runs' heartbeats and the messages between their agents.
     mail: Mutex<runs::Mail>,
@@ -328,6 +329,7 @@ impl Coordinator {
             continuing: Mutex::new(()),
             admin_token,
             schedules: crate::schedules::Schedules::open(config.db_path.as_deref())?,
+            workspaces: crate::workspaces::Workspaces::open(config.db_path.as_deref()),
             config,
             mail: Mutex::new(mail),
             stepped_down: Notify::new(),
@@ -496,6 +498,11 @@ impl Coordinator {
 
     pub fn submit(&self, spec: JobSpec) -> Result<Job> {
         validate(&spec)?;
+        if let Some(name) = spec.workspace.name()
+            && !self.workspaces.exists(name)
+        {
+            bail!("there is no workspace called {name}; make one with `mito workspace init` in its folder");
+        }
         let job = Job {
             id: new_id(),
             spec,
@@ -522,6 +529,31 @@ impl Coordinator {
         self.emit(Event::Job { job: Box::new(job.clone()) });
         self.kick();
         Ok(job)
+    }
+
+    /// What finished jobs changed in the workspace `name`, newest first.
+    pub fn workspace_changes(&self, name: &str) -> Vec<mito_proto::WorkspaceChange> {
+        let applied = self.workspaces.applied(name);
+        let inner = self.lock();
+        let mut v: Vec<_> = inner
+            .jobs
+            .values()
+            .map(|e| &e.job)
+            .filter(|j| j.state.is_terminal() && j.spec.workspace.name() == Some(name))
+            .filter_map(|j| {
+                let changes = j.changes.clone().filter(|c| !c.is_empty())?;
+                Some(mito_proto::WorkspaceChange {
+                    job_id: j.id.clone(),
+                    title: j.spec.kind.summary(),
+                    device: j.device_id.as_ref().map(|d| inner.devices.get(d).map_or_else(|| d.clone(), |e| e.info.name.clone())),
+                    finished_ms: j.finished_ms,
+                    changes,
+                    applied_ms: applied.get(&j.id).copied(),
+                })
+            })
+            .collect();
+        v.sort_by_key(|c| std::cmp::Reverse(c.finished_ms));
+        v
     }
 
     pub fn job(&self, id: &str) -> Option<Job> {
@@ -1438,6 +1470,7 @@ mod tests {
                 remote_share: true,
                 can_standby: false,
                 toolchains: vec![],
+                workspaces: false,
             },
             resources: Resources::default(),
             running_jobs: vec![],

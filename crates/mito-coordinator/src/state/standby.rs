@@ -217,6 +217,7 @@ mod tests {
             remote_share: true,
             can_standby,
             toolchains: vec![],
+            workspaces: false,
         }
     }
 

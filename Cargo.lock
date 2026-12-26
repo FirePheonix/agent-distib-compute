@@ -1217,6 +1217,7 @@ version = "0.1.12"
 dependencies = [
  "anyhow",
  "axum",
+ "base64 0.22.1",
  "chrono",
  "chrono-tz",
  "clap",

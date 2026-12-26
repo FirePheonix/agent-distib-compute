@@ -10,6 +10,7 @@ pub mod scheduler;
 pub mod schedules;
 pub mod sessions;
 pub mod state;
+pub mod workspaces;
 
 use std::net::SocketAddr;
 use std::sync::Arc;
