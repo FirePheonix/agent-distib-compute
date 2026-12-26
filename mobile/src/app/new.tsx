@@ -2,15 +2,41 @@ import { router, useLocalSearchParams } from "expo-router";
 import { useState } from "react";
 import { Alert, Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import { useKeyboardHeight } from "../keyboard";
+import { INTERVALS, WEEKDAYS, describe, toTiming, type When } from "../scheduleTime";
 import { useStore } from "../store";
 import { gb, mono, useTheme } from "../theme";
 import type { JobSpec } from "../types";
-import { Button, deviceState } from "../ui";
+import { Button, deviceState, useNow } from "../ui";
+
+const REPEATS = [
+  ["now", "Now"],
+  ["once", "Once"],
+  ["daily", "Every day"],
+  ["weekdays", "Weekdays"],
+  ["weekly", "Every week"],
+  ["every", "Repeat every"],
+] as const;
+
+const ONCE = [
+  ["in_an_hour", "In 1 hour"],
+  ["tonight", "Tonight"],
+  ["tomorrow", "Tomorrow at 09:00"],
+  ["on", "Choose a day"],
+] as const;
+
+/** Monday first; the numbers are cron's (0 is Sunday). */
+const WEEK = [1, 2, 3, 4, 5, 6, 0];
+
+/** Midnight of the day `days` after today. */
+const dayFromNow = (now: number, days: number) => {
+  const d = new Date(now);
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate() + days).getTime();
+};
 
 export default function NewJob() {
   const t = useTheme();
   const keyboard = useKeyboardHeight();
-  const params = useLocalSearchParams<{ device?: string }>();
+  const params = useLocalSearchParams<{ device?: string; when?: string }>();
   const { devices, api, upsertJob } = useStore();
   const online = devices.filter((d) => deviceState(d) === "online");
   const agents = [...new Set(online.flatMap((d) => d.info.agents.map((a) => a.kind)))].sort();
@@ -22,6 +48,22 @@ export default function NewJob() {
   const [device, setDevice] = useState<string | undefined>(params.device);
   const [mem, setMem] = useState("");
   const [busy, setBusy] = useState(false);
+  const [repeat, setRepeat] = useState<(typeof REPEATS)[number][0]>(params.when === "later" ? "once" : "now");
+  const [onceAt, setOnceAt] = useState<(typeof ONCE)[number][0]>("in_an_hour");
+  const [day, setDay] = useState(() => dayFromNow(Date.now(), 1));
+  const [time, setTime] = useState("09:00");
+  const [weekday, setWeekday] = useState(1);
+  const [every, setEvery] = useState("1h");
+  const now = useNow(10_000);
+
+  const when: When | null =
+    repeat === "now" ? null
+    : repeat === "once" ? (onceAt === "on" ? { type: "on", day: new Date(day), time } : { type: onceAt })
+    : repeat === "weekly" ? { type: "weekly", weekday, time }
+    : repeat === "every" ? { type: "every", interval: every }
+    : { type: repeat, time };
+  const preview = when ? toTiming(when, new Date(now)) : null;
+  const needsTime = repeat === "daily" || repeat === "weekdays" || repeat === "weekly" || (repeat === "once" && onceAt === "on");
 
   const field = { color: t.text, backgroundColor: t.panel, borderColor: t.border2, borderWidth: 1, borderRadius: 8, paddingHorizontal: 12, paddingVertical: 10, fontSize: 15 } as const;
   const label = { color: t.muted, fontSize: 12, fontWeight: "600" as const, marginBottom: 6 };
@@ -39,15 +81,32 @@ export default function NewJob() {
       resources: { mem_mb: Number(mem) || (mode === "agent" ? 768 : 256), cpu: 1 },
       placement: device ? { device } : {},
       workspace: repo.trim() ? { type: "git", url: repo.trim() } : { type: "isolated" },
-      ...(mode === "agent" ? { name: `${agent} agent` } : {}),
+      // An agent is not silently started a second time if its device is lost.
+      ...(mode === "agent" ? { name: `${agent} agent`, max_retries: 0 } : {}),
     };
     try {
+      if (when) {
+        // Worked out again now, so "in 1 hour" counts from the tap.
+        const timing = toTiming(when, new Date());
+        if ("error" in timing) {
+          Alert.alert("Could not schedule the job", timing.error);
+          return;
+        }
+        await api.createSchedule({
+          name: text.trim().split("\n")[0].slice(0, 60),
+          spec,
+          ...timing,
+          timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || undefined,
+        });
+        router.dismissTo("/schedules");
+        return;
+      }
       const job = await api.submit(spec);
       upsertJob(job);
       router.dismiss();
       router.push({ pathname: "/job/[id]", params: { id: job.id } });
     } catch (e) {
-      Alert.alert("Could not start the job", String(e));
+      Alert.alert(when ? "Could not schedule the job" : "Could not start the job", String(e));
     } finally {
       setBusy(false);
     }
@@ -116,7 +175,81 @@ export default function NewJob() {
           <TextInput style={field} keyboardType="number-pad" placeholder={mode === "agent" ? "768" : "256"} placeholderTextColor={t.faint} value={mem} onChangeText={setMem} />
         </View>
 
-        <Button title={busy ? "Starting…" : "Run"} kind="primary" onPress={submit} disabled={busy || !text.trim()} />
+        <View style={{ gap: 10 }}>
+          <View>
+            <Text style={label}>When</Text>
+            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+              {REPEATS.map(([key, title]) => (
+                <Pressable key={key} style={chip(repeat === key)} onPress={() => setRepeat(key)}>
+                  <Text style={chipText(repeat === key)}>{title}</Text>
+                </Pressable>
+              ))}
+            </View>
+          </View>
+
+          {repeat === "once" && (
+            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+              {ONCE.map(([key, title]) => (
+                <Pressable key={key} style={chip(onceAt === key)} onPress={() => setOnceAt(key)}>
+                  <Text style={chipText(onceAt === key)}>{title}</Text>
+                </Pressable>
+              ))}
+            </View>
+          )}
+
+          {repeat === "once" && onceAt === "on" && (
+            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+              {[0, 1, 2, 3, 4, 5, 6].map((n) => {
+                const at = dayFromNow(now, n);
+                const d = new Date(at);
+                return (
+                  <Pressable key={at} style={chip(day === at)} onPress={() => setDay(at)}>
+                    <Text style={chipText(day === at)}>{n === 0 ? "Today" : n === 1 ? "Tomorrow" : `${WEEKDAYS[d.getDay()].slice(0, 3)} ${d.getDate()}`}</Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          )}
+
+          {repeat === "weekly" && (
+            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+              {WEEK.map((n) => (
+                <Pressable key={n} style={chip(weekday === n)} onPress={() => setWeekday(n)}>
+                  <Text style={chipText(weekday === n)}>{WEEKDAYS[n].slice(0, 3)}</Text>
+                </Pressable>
+              ))}
+            </View>
+          )}
+
+          {repeat === "every" && (
+            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+              {INTERVALS.map((i) => (
+                <Pressable key={i} style={chip(every === i)} onPress={() => setEvery(i)}>
+                  <Text style={chipText(every === i)}>{i}</Text>
+                </Pressable>
+              ))}
+            </View>
+          )}
+
+          {needsTime && (
+            <TextInput style={[field, { width: 96 }]} keyboardType="numbers-and-punctuation" maxLength={5} placeholder="HH:MM" placeholderTextColor={t.faint} value={time} onChangeText={setTime} />
+          )}
+
+          {preview && (
+            <Text style={{ color: "error" in preview ? t.red : t.muted, fontSize: 12.5 }}>
+              {"error" in preview ? preview.error : describe(preview)}
+            </Text>
+          )}
+        </View>
+
+        <View style={{ flexDirection: "row" }}>
+          <Button
+            title={when ? (busy ? "Scheduling…" : "Schedule") : busy ? "Starting…" : "Run"}
+            kind="primary"
+            onPress={submit}
+            disabled={busy || !text.trim() || (preview !== null && "error" in preview)}
+          />
+        </View>
       </ScrollView>
     </View>
   );
