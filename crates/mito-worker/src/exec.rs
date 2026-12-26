@@ -25,6 +25,8 @@ pub struct ExecCtx {
     pub linux_box: Option<crate::linuxbox::BoxConfig>,
     /// Set for agent jobs the coordinator gave a token: they run as cells.
     pub cell: Option<crate::cell::Cell>,
+    /// Where workspaces come from; none before the worker is connected.
+    pub source: Option<crate::copies::Source>,
 }
 
 #[derive(Clone)]
@@ -543,7 +545,12 @@ async fn prepare_workspace(job_id: &str, spec: &JobSpec, ctx: &ExecCtx, em: &Emi
     }
     tokio::fs::create_dir_all(&ws).await.map_err(|e| format!("cannot create {}: {e}", ws.display()))?;
 
-    if let WorkspaceSpec::Git { url, rev } = &spec.workspace {
+    if let Some(name) = spec.workspace.name() {
+        let source = ctx.source.as_ref().ok_or("not connected to the main computer")?;
+        let inside = ctx.linux_box.as_ref().filter(|_| spec.backend == BackendKind::LinuxBox);
+        let how = crate::copies::checkout(&ctx.data_dir, name, job_id, &ws, source, inside).await?;
+        em.emit(Stream::System, format!("workspace {name}: {how}\n"));
+    } else if let WorkspaceSpec::Git { url, rev } = &spec.workspace {
         let (clone, checkout) = git_args(url, rev.as_deref())?;
         em.emit(Stream::System, format!("cloning {url}\n"));
         // In the box, its own git clones (the phone has none).
@@ -811,7 +818,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("mito-badid-{}", uuid::Uuid::new_v4()));
         let (out, _rx) = mpsc::unbounded_channel();
         let (_tx, procs) = watch::channel(Arc::new(ProcSnapshot::default()));
-        let ctx = ExecCtx { data_dir: dir.clone(), out, procs, agents: HashMap::new(), allow_path_workspaces: false, linux_box: None, cell: None };
+        let ctx = ExecCtx { data_dir: dir.clone(), out, procs, agents: HashMap::new(), allow_path_workspaces: false, linux_box: None, cell: None, source: None };
         let (_c, ctl) = mpsc::unbounded_channel();
         let o = run("../x".into(), 1, JobSpec::shell("true"), ctx, ctl).await;
         assert!(matches!(o.reason, ExitReason::SpawnFailed { ref message } if message.contains("invalid job id")));

@@ -46,12 +46,12 @@ impl Baseline {
     /// Record `ws`, a fresh clone, for job `job_id`.
     pub async fn record(data_dir: &Path, job_id: &str, ws: &Path, inside: Option<&BoxConfig>) -> Result<Baseline, String> {
         let git_dir = snapshots_dir(data_dir).join(job_id);
-        // Safe to ask the clone itself: nothing but git has written to it yet.
-        let base = run(host_or_box(inside, ws, &git_dir, ws, &["rev-parse", "HEAD"])?, "rev-parse", usize::MAX).await.ok().map(|o| String::from_utf8_lossy(&o).trim().to_string());
         if git_dir.exists() {
             let _ = tokio::fs::remove_dir_all(&git_dir).await;
         }
-        tokio::fs::create_dir_all(&git_dir).await.map_err(|e| format!("cannot create {}: {e}", git_dir.display()))?;
+        tokio::fs::create_dir_all(git_dir.join("info")).await.map_err(|e| format!("cannot create {}: {e}", git_dir.display()))?;
+        // Safe to ask the clone itself: nothing but git has written to it yet.
+        let base = run(host_or_box(inside, ws, &git_dir, ws, &["rev-parse", "HEAD"])?, "rev-parse", usize::MAX).await.ok().map(|o| String::from_utf8_lossy(&o).trim().to_string());
         let b = Baseline { git_dir, tree: String::new(), base, inside: inside.cloned() };
         run(host_or_box(inside, &b.git_dir, &b.git_dir, ws, &["init", "--quiet", "--bare", &b.record_path()])?, "init", usize::MAX).await?;
         if inside.is_some() {
@@ -59,6 +59,8 @@ impl Baseline {
             let info = b.git_dir.join("info");
             let _ = std::fs::create_dir_all(&info).and_then(|_| std::fs::write(info.join("exclude"), ".l2s.*\n"));
         }
+        // A workspace's files are compared byte for byte (see `copies`).
+        let _ = tokio::fs::copy(ws.join(".git/info/attributes"), b.git_dir.join("info/attributes")).await;
         b.snap(ws, &["add", "--all"], usize::MAX).await?;
         let tree = String::from_utf8_lossy(&b.snap(ws, &["write-tree"], usize::MAX).await?).trim().to_string();
         Ok(Baseline { tree, ..b })
@@ -119,7 +121,7 @@ impl Baseline {
 }
 
 /// `git args`: the device's own, in `cwd`, or the box's, in the workspace.
-fn host_or_box(inside: Option<&BoxConfig>, cwd: &Path, record: &Path, ws: &Path, args: &[&str]) -> Result<tokio::process::Command, String> {
+pub(crate) fn host_or_box(inside: Option<&BoxConfig>, cwd: &Path, record: &Path, ws: &Path, args: &[&str]) -> Result<tokio::process::Command, String> {
     let Some(b) = inside else {
         let mut c = tokio::process::Command::new("git");
         c.args(args).current_dir(cwd);
@@ -144,7 +146,7 @@ fn summarize(numstat: &str) -> ChangeSummary {
 }
 
 /// Run git and return its output, reading at most `limit + 1` bytes of it.
-async fn run(mut c: tokio::process::Command, what: &str, limit: usize) -> Result<Vec<u8>, String> {
+pub(crate) async fn run(mut c: tokio::process::Command, what: &str, limit: usize) -> Result<Vec<u8>, String> {
     c.stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

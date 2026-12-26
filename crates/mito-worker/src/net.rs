@@ -51,6 +51,63 @@ pub async fn pair(addr: &str, code: &str, name: &str) -> Result<String> {
     Ok(serde_json::from_str::<PairResponse>(body.trim())?.token)
 }
 
+/// `GET path` into the file `to`, over plain HTTP/1.1 like [`pair`] and
+/// without holding it in memory. Returns the answer's `x-mito-commit`; when
+/// there is nothing to send (204) the file is left empty.
+pub async fn download(addr: &str, path: &str, token: &str, to: &std::path::Path) -> Result<Option<String>> {
+    const QUIET: Duration = Duration::from_secs(120);
+    let addr = base_addr(addr);
+    let mut stream = tokio::time::timeout(Duration::from_secs(10), TcpStream::connect(&addr))
+        .await
+        .context("timed out connecting")?
+        .with_context(|| format!("cannot reach the coordinator at {addr}"))?;
+    let req = format!("GET {path} HTTP/1.1\r\nHost: {addr}\r\nAuthorization: Bearer {token}\r\nConnection: close\r\n\r\n");
+    stream.write_all(req.as_bytes()).await?;
+    let mut buf = vec![0u8; 64 << 10];
+    let mut head = Vec::new();
+    let split = loop {
+        // The main machine may first have to look through a large folder.
+        let n = tokio::time::timeout(QUIET, stream.read(&mut buf)).await.context("the main computer took too long to answer")??;
+        if n == 0 || head.len() > 64 << 10 {
+            bail!("malformed response");
+        }
+        head.extend_from_slice(&buf[..n]);
+        if let Some(i) = head.windows(4).position(|w| w == b"\r\n\r\n") {
+            break i;
+        }
+    };
+    let mut body = head.split_off(split + 4);
+    let head = String::from_utf8_lossy(&head).into_owned();
+    let header = |k: &str| head.lines().skip(1).filter_map(|l| l.split_once(':')).find(|(n, _)| n.eq_ignore_ascii_case(k)).map(|(_, v)| v.trim().to_string());
+    let status = head.split_whitespace().nth(1).unwrap_or("").to_string();
+    let size: u64 = header("content-length").and_then(|v| v.parse().ok()).unwrap_or(0);
+    let mut file = tokio::fs::File::create(to).await?;
+    let mut got = 0u64;
+    let mut said = Vec::new();
+    loop {
+        got += body.len() as u64;
+        if status == "200" { file.write_all(&body).await? } else { said.extend_from_slice(&body) }
+        if got >= size || said.len() > 64 << 10 {
+            break;
+        }
+        let n = tokio::time::timeout(QUIET, stream.read(&mut buf)).await.context("the download stopped")??;
+        if n == 0 {
+            bail!("the connection closed after {got} of {size} bytes");
+        }
+        body = buf[..n].to_vec();
+    }
+    file.flush().await?;
+    match status.as_str() {
+        "200" | "204" => Ok(header("x-mito-commit")),
+        "404" => bail!("it doesn't serve workspaces yet; update Mitochondria there"),
+        _ => {
+            let said = String::from_utf8_lossy(&said).into_owned();
+            let why = serde_json::from_str::<serde_json::Value>(&said).ok().and_then(|v| v["error"].as_str().map(str::to_string));
+            bail!("{}", why.unwrap_or_else(|| format!("it answered {status}")))
+        }
+    }
+}
+
 /// Wait the full `wait` for coordinator beacons on the LAN; returns `ip:port`.
 /// Beacons from more than one host are an error: the user must choose.
 pub async fn discover(wait: Duration) -> Result<Option<String>> {

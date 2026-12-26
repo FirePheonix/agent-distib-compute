@@ -11,6 +11,7 @@ pub mod signin;
 pub mod cell;
 pub mod changes;
 pub mod clean;
+pub mod copies;
 pub mod exec;
 pub mod linuxbox;
 pub mod net;
@@ -474,6 +475,7 @@ async fn run_inner(mut cfg: WorkerConfig, mut ctl: mpsc::UnboundedReceiver<Contr
         can_standby: cfg.can_standby,
         // A simulated device shares this machine's tools; leave them out.
         toolchains: if cfg.toolchains && cfg.sim.mem_mb.is_none() { toolchains::detect() } else { Vec::new() },
+        workspaces: true,
     };
     info!(
         name = %info.name, id = %info.device_id, platform = platform.as_str(),
@@ -749,12 +751,14 @@ impl Worker {
             self.last_sweep = Some(Instant::now());
             let root = self.cfg.data_dir.join("workspaces");
             let snapshots = changes::snapshots_dir(&self.cfg.data_dir);
+            let data = self.cfg.data_dir.clone();
             let running: HashSet<String> = self.jobs.keys().cloned().collect();
             let (budget, keep) = (self.cfg.sharing.disk_mb, self.cfg.keep_workspaces);
             let (used, busy) = (self.disk_used_mb.clone(), self.sweeping.clone());
             tokio::task::spawn_blocking(move || {
                 // Records of jobs that never finished here (the worker stopped mid-job).
                 workspaces::sweep(&snapshots, &running, None, keep);
+                copies::sweep(&data);
                 let s = workspaces::sweep(&root, &running, budget, keep);
                 if s.removed > 0 {
                     info!(removed = s.removed, freed_mb = s.freed_mb, used_mb = s.used_mb, "cleaned up old workspaces");
@@ -1025,6 +1029,7 @@ impl Worker {
                     agents: self.agent_paths.clone(),
                     allow_path_workspaces: self.cfg.allow_path_workspaces,
                     linux_box: self.cfg.linux_box.clone(),
+                    source: self.coordinator.clone().map(|addr| copies::Source { addr, token: self.token.clone() }),
                     cell: access.zip(self.coordinator.clone()).map(|(token, addr)| cell::Cell {
                         // Inside the Linux box, 127.0.0.1 is still this device.
                         url: format!("http://{addr}"),
