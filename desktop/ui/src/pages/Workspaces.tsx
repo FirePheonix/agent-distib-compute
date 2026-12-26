@@ -2,7 +2,7 @@ import { FolderGit2, Plus, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { useDialogs } from "../components/dialogs";
 import { PageHeader } from "../components/layout";
-import { Button, Empty, Field, IconButton, Input, Modal } from "../components/ui";
+import { Button, Empty, Field, IconButton, Input, Modal, Switch } from "../components/ui";
 import { workspaces as api } from "../lib/api";
 import { ago } from "../lib/format";
 import { navigate } from "../lib/router";
@@ -28,10 +28,15 @@ export function Workspaces() {
   }, [load]);
 
   if (!app?.can_control) return null;
-  const apply = async (w: Workspace, c: WorkspaceChange) => {
-    setBusy(c.job_id);
-    try { await api.apply(c.job_id); toast(`Applied to ${w.name}`); await load(); } catch (e) { fail(e); }
+  const act = async (key: string, run: () => Promise<unknown>, done?: string) => {
+    setBusy(key);
+    try { await run(); if (done) toast(done); await load(); } catch (e) { fail(e); }
     setBusy(undefined);
+  };
+  const setAuto = (w: Workspace, on: boolean) => {
+    const run = () => act(w.name, () => api.setAuto(w.name, on));
+    if (!on) return void run();
+    dlg.confirm({ title: `Apply changes to ${w.name} by themselves?`, text: "When a job succeeds, its changes go straight into the folder. If the same lines changed there, an agent combines both. You can undo each one. What is waiting now still waits for you.", ok: "Turn on", onOk: run });
   };
   const add = app.is_admin ? <Button variant="primary" onClick={() => setAdding(true)}><Plus size={13} />New workspace</Button> : undefined;
   return (
@@ -51,6 +56,8 @@ export function Workspaces() {
                 <div className="truncate text-xs text-faint">{w.path}{w.projects.length ? ` · ${w.projects.join(", ")}` : ""}</div>
                 {w.missing && <div className="text-xs text-warn">The folder or its MITO.md is gone from the main computer.</div>}
               </div>
+              <span className="text-xs text-muted">Apply by itself</span>
+              <Switch label={`Apply changes to ${w.name} by themselves`} on={!!w.auto} disabled={busy !== undefined} onChange={(on) => setAuto(w, on)} />
               <IconButton label="Stop using as a workspace" onClick={() => dlg.confirm({ title: `Stop using ${w.name}?`, text: "The folder and its files stay as they are.", ok: "Stop using it", onOk: async () => { await api.remove(w.name); await load(); } })}><Trash2 size={14} /></IconButton>
             </div>
             {w.items.length === 0 && <p className="px-4 pb-3 text-sm text-faint">No changes from your devices yet.</p>}
@@ -61,8 +68,11 @@ export function Workspaces() {
                   <div className="text-xs text-faint">
                     {[c.device, c.finished_ms ? ago(c.finished_ms) : "", `${c.changes.files} file${c.changes.files === 1 ? "" : "s"}`].filter(Boolean).join(" · ")} <span className="text-ok">+{c.changes.insertions}</span> <span className="text-bad">-{c.changes.deletions}</span>
                   </div>
+                  {c.note && <div className={`text-xs ${c.closed ? "text-faint" : "text-warn"}`}>{c.note}</div>}
                 </button>
-                {c.applied_ms ? <span className="text-xs text-ok">Applied</span> : <Button disabled={busy !== undefined} onClick={() => apply(w, c)}>{busy === c.job_id ? "Applying…" : "Apply"}</Button>}
+                {c.applied_ms
+                  ? <><span className="text-xs text-ok">Applied</span><Button disabled={busy !== undefined} onClick={() => act(c.job_id, () => api.undo(c.job_id), `Undone in ${w.name}`)}>Undo</Button></>
+                  : <Button disabled={busy !== undefined} onClick={() => act(c.job_id, () => api.apply(c.job_id), `Applied to ${w.name}`)}>{c.closed ? "Apply anyway" : "Apply"}</Button>}
               </div>
             ))}
           </section>

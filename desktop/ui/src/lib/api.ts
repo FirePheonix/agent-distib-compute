@@ -119,6 +119,10 @@ export const workspaces = {
   remove: (name: string) => call("DELETE", `/api/workspaces/${id(name)}`),
   /** Put a job's changes into its workspace's folder. */
   apply: (jobId: string) => call<{ workspace: string; files: number }>("POST", `/api/jobs/${id(jobId)}/apply`, {}),
+  /** Take them out of the folder again; later changes stay. */
+  undo: (jobId: string) => call("POST", `/api/jobs/${id(jobId)}/undo`, {}),
+  /** Whether changes go into the folder by themselves when a job succeeds. */
+  setAuto: (name: string, auto: boolean) => call("POST", `/api/workspaces/${id(name)}`, { auto }),
 };
 
 /** A job's `workspace` for the workspace called `name`: a git source the main computer serves. */

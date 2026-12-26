@@ -26,12 +26,16 @@ function ApplyButton({ jobId, workspace }: { jobId: string; workspace: string })
     wsApi.changes(workspace).then((l) => { if (!dead) setState(l.find((x) => x.job_id === jobId)?.applied_ms ? "applied" : "waiting"); }).catch(() => { if (!dead) setState("waiting"); });
     return () => { dead = true; };
   }, [jobId, workspace]);
-  if (state === "applied") return <span className="ml-auto text-xs text-ok">In {workspace}</span>;
-  const go = async () => {
+  const go = async (undo: boolean) => {
     setState("busy");
-    try { await wsApi.apply(jobId); setState("applied"); toast(`Applied to ${workspace}`); } catch (e) { setState("waiting"); fail(e); }
+    try {
+      await (undo ? wsApi.undo(jobId) : wsApi.apply(jobId));
+      setState(undo ? "waiting" : "applied");
+      toast(undo ? `Undone in ${workspace}` : `Applied to ${workspace}`);
+    } catch (e) { setState(undo ? "applied" : "waiting"); fail(e); }
   };
-  return <span className="ml-auto"><Button variant="primary" disabled={state !== "waiting"} onClick={go}>{state === "busy" ? "Applying…" : `Apply to ${workspace}`}</Button></span>;
+  if (state === "applied") return <span className="ml-auto flex items-center gap-2 text-xs text-ok">In {workspace}<Button onClick={() => go(true)}>Undo</Button></span>;
+  return <span className="ml-auto"><Button variant="primary" disabled={state !== "waiting"} onClick={() => go(false)}>{state === "busy" ? "Working…" : `Apply to ${workspace}`}</Button></span>;
 }
 
 export function ChangesView({ jobId, live, workspace }: { jobId: string; live: boolean; workspace?: string }) {

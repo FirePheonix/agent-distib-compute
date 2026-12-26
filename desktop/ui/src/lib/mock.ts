@@ -103,7 +103,7 @@ const sessions = (): Session[] => [
 ];
 
 const workspaceChanges: WorkspaceChange[] = [
-  { job_id: "j-codex1", title: "codex: Port the memory bar to the phone app", device: "pixel-8", finished_ms: Date.now() - 4 * 60_000, changes: { files: 6, insertions: 140, deletions: 22 } },
+  { job_id: "j-codex1", title: "codex: Port the memory bar to the phone app", device: "pixel-8", finished_ms: Date.now() - 4 * 60_000, changes: { files: 6, insertions: 140, deletions: 22 }, note: "the same lines changed in the workspace, and job 7c1d could not combine them" },
   { job_id: "j-auth", title: "claude: Fix the flaky pairing code test", device: "build-box", finished_ms: Date.now() - 50 * 60_000, changes: { files: 2, insertions: 31, deletions: 9 }, applied_ms: Date.now() - 40 * 60_000 },
 ];
 let schedulesData: Schedule[] = [
@@ -278,7 +278,7 @@ async function route(method: string, path: string, body: any): Promise<unknown> 
   if (a === "workspaces") {
     if (sub === "changes") return workspaceChanges;
     if (m === "POST") return { name: String(body?.path ?? "").split(/[\\/]/).filter(Boolean).pop()?.toLowerCase() ?? "workspace" };
-    return [{ name: "shop", path: "D:\\projects\\shop", projects: ["api", "phone", "web"], missing: false, waiting: 1 }];
+    return [{ name: "shop", path: "D:\\projects\\shop", projects: ["api", "phone", "web"], missing: false, waiting: 1, auto: true }];
   }
   if (a === "schedules") {
     if (m !== "POST" || id) return schedulesData;

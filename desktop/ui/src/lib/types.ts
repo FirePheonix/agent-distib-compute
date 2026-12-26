@@ -27,8 +27,8 @@ export interface JobSpec {
 
 export interface ChangeSummary { files: number; insertions: number; deletions: number; too_large?: boolean }
 /** A folder on the main computer that jobs on every device work on. */
-export interface Workspace { name: string; path: string; projects: string[]; missing: boolean; waiting: number }
-export interface WorkspaceChange { job_id: string; title: string; device?: string | null; finished_ms?: number | null; changes: ChangeSummary; applied_ms?: number | null }
+export interface Workspace { name: string; path: string; projects: string[]; missing: boolean; waiting: number; auto?: boolean }
+export interface WorkspaceChange { job_id: string; title: string; device?: string | null; finished_ms?: number | null; changes: ChangeSummary; applied_ms?: number | null; note?: string | null; closed?: boolean }
 export interface JobChanges { base?: string; summary: ChangeSummary; stat: string; patch: string; base64?: boolean }
 
 export interface JobSummary {
