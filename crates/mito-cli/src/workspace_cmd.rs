@@ -27,6 +27,14 @@ pub enum WorkspaceCmd {
         /// Default: the workspace you are in.
         name: Option<String>,
     },
+    /// Whether changes go into the folder by themselves when a job succeeds.
+    /// If the same lines changed there, an agent combines both; `mito undo` takes one out.
+    Auto {
+        #[arg(value_parser = ["on", "off"])]
+        state: String,
+        /// Default: the workspace you are in.
+        name: Option<String>,
+    },
     /// Stop using a folder as a workspace. The folder and its files stay.
     Rm { name: String },
 }
@@ -67,6 +75,13 @@ fn init(dir: Option<PathBuf>, name: Option<String>) -> Result<PathBuf> {
     Ok(dir)
 }
 
+async fn which(c: &Client, name: Option<String>) -> Result<String> {
+    match name {
+        Some(n) => Ok(n),
+        None => current(c).await.context("not in a workspace; say which one (see `mito workspace list`)"),
+    }
+}
+
 pub async fn dispatch(c: &Client, cmd: WorkspaceCmd) -> Result<i32> {
     match cmd {
         WorkspaceCmd::Init { dir, name } => {
@@ -84,24 +99,29 @@ pub async fn dispatch(c: &Client, cmd: WorkspaceCmd) -> Result<i32> {
             for w in list {
                 let projects = if w.projects.is_empty() { "one project".to_string() } else { w.projects.join(", ") };
                 let note = if w.missing { "  (folder not found)".to_string() } else if w.waiting > 0 { format!("  {} to apply", w.waiting) } else { String::new() };
+                let note = if w.auto { format!("  applies by itself{note}") } else { note };
                 println!("{:<20}  {}  [{projects}]{note}", w.name, w.path);
             }
         }
         WorkspaceCmd::Changes { name } => {
-            let Some(name) = (match name {
-                Some(n) => Some(n),
-                None => current(c).await,
-            }) else {
-                bail!("not in a workspace; say which one (see `mito workspace list`)")
-            };
+            let name = which(c, name).await?;
             let list: Vec<WorkspaceChange> = c.get(&format!("/api/workspaces/{}/changes", enc(&name))).await?;
             if list.is_empty() {
                 eprintln!("mito: no changes in {name} yet");
             }
             for x in list {
-                let state = if x.applied_ms.is_some() { "applied" } else { "waiting" };
+                let state = if x.applied_ms.is_some() { "applied" } else if x.closed { "closed" } else { "waiting" };
                 println!("{}  {state:<8} {:<16} {}  {}", x.job_id, x.device.unwrap_or_default(), x.changes, x.title);
+                if let Some(n) = x.note {
+                    println!("              {n}");
+                }
             }
+        }
+        WorkspaceCmd::Auto { state, name } => {
+            let name = which(c, name).await?;
+            let on = state == "on";
+            let _: Value = c.post(&format!("/api/workspaces/{}", enc(&name)), &json!({ "auto": on })).await?;
+            eprintln!("mito: changes to {name} {}", if on { "go in by themselves from now on; `mito undo <job>` takes one out" } else { "wait for `mito apply <job>`" });
         }
         WorkspaceCmd::Rm { name } => {
             c.delete::<Value>(&format!("/api/workspaces/{}", enc(&name))).await?;

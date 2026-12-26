@@ -199,6 +199,8 @@ enum Cmd {
         #[arg(long)]
         stat: bool,
     },
+    /// Take a job's changes out of its workspace's folder again; later ones stay.
+    Undo { id: String },
     /// Apply what a job changed: to its workspace's folder, or for a job with
     /// --repo, to the git repository you are in.
     Apply {
@@ -503,6 +505,7 @@ async fn dispatch(c: &Client, cmd: Cmd) -> Result<i32> {
             }
         }
         Cmd::Diff { id, stat } => changes_cmd::diff(c, &id, stat).await,
+        Cmd::Undo { id } => changes_cmd::undo(c, &id).await,
         Cmd::Apply { id, check } => changes_cmd::apply(c, &id, check).await,
         Cmd::Cancel { id } => {
             let j = c.cancel(&id).await?;

@@ -220,7 +220,7 @@ fn tools() -> Value {
         },
         {
             "name": "mito_apply",
-            "description": "Put what a finished job changed into its workspace's folder on the main computer, all of it or nothing. Changes other jobs made in the meantime are merged; if the same lines changed it says so and touches nothing (then make the change by hand from mito_diff). This edits the user's real files: look at mito_diff and get their OK first, unless they already said to apply.",
+            "description": "Put what a finished job changed into its workspace's folder on the main computer, all of it or nothing. Changes other jobs made in the meantime are merged; if the same lines changed it says so and touches nothing (then make the change by hand from mito_diff). This edits the user's real files: look at mito_diff and get their OK first, unless they already said to apply. In a workspace with auto on, changes go in by themselves and this isn't needed.",
             "inputSchema": { "type": "object", "required": ["job_id"], "properties": {
                 "job_id": { "type": "string" },
                 "check": { "type": "boolean", "description": "Only say whether it would apply." }

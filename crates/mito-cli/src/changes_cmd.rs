@@ -45,6 +45,13 @@ pub async fn into_workspace(c: &Client, id: &str, check: bool) -> Result<serde_j
     c.post(&format!("/api/jobs/{}/apply", enc(id)), &serde_json::json!({ "check": check })).await
 }
 
+/// `mito undo <id>`: take a job's changes out of its workspace's folder again.
+pub async fn undo(c: &Client, id: &str) -> Result<i32> {
+    let v: serde_json::Value = c.post(&format!("/api/jobs/{}/undo", enc(id)), &serde_json::json!({})).await?;
+    eprintln!("mito: job {id}'s changes are out of the workspace {}", v["workspace"].as_str().unwrap_or_default());
+    Ok(0)
+}
+
 /// `mito apply <id>`: apply the job's patch to the git repository here.
 /// (or, for a job in a workspace, to the workspace's folder on the main machine).
 pub async fn apply(c: &Client, id: &str, check: bool) -> Result<i32> {
