@@ -236,6 +236,7 @@ pub fn raw_info(device_id: &str, max_jobs: u32) -> DeviceInfo {
         remote_share: true,
         can_standby: false,
         toolchains: vec![],
+        workspaces: false,
     }
 }
 
