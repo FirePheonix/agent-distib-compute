@@ -237,7 +237,7 @@ Claude Code gets it through `claude mcp add` (user scope); Codex in `~/.codex/co
 
 </details>
 
-### Workspaces
+## 📁 Workspaces
 
 Make a folder with your projects a workspace once, and every device can work on it. Each keeps its own copy and only fetches what changed, uncommitted work included; what an agent changes comes back as a diff you apply to the folder.
 
