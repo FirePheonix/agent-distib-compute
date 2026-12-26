@@ -5,7 +5,7 @@
 // the device reports it's in.
 import type { BoxState, MitoWorkerNative } from "../modules/mito-worker";
 import { Api, type Session } from "./api";
-import type { DeviceView, Job, JobSpec, JobState, LogChunk, MitoEvent } from "./types";
+import type { DeviceView, Job, JobSpec, JobState, LogChunk, MitoEvent, NewSchedule, Schedule } from "./types";
 
 export const MOCK = process.env.EXPO_PUBLIC_MOCK === "1";
 export const MOCK_SESSION: Session = { url: "http://192.168.1.20:7070", token: "mock", workerToken: "mock", role: "admin" };
@@ -55,6 +55,18 @@ const jobs = new Map<string, Job>(
   ].map((j) => [j.id, j]),
 );
 
+const schedule = (id: string, name: string, s: Schedule["spec"], kind: Schedule["kind"], expr: string, o: Partial<Schedule> = {}): Schedule => ({
+  id, name, spec: s, kind, expr, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone, state: "active", run_count: 0, ...o,
+});
+
+const schedules = new Map<string, Schedule>(
+  [
+    schedule("s-tests", "Nightly tests", spec({ type: "shell", script: "cargo test --workspace" }), "cron", "0 21 * * *", { next_fire_ms: now + 180 * min, run_count: 12 }),
+    schedule("s-deps", "Check for outdated dependencies", spec(agent("claude", "Check for outdated dependencies")), "cron", "0 9 * * 1", { next_fire_ms: now + 2 * 24 * 60 * min, pending_since_ms: now - 20 * min, pending_reason: "waiting for build-box to sign in to claude" }),
+    schedule("s-sync", "Sync the photos folder", spec({ type: "shell", script: "rsync -a photos/ backup/" }), "every", "6h", { state: "paused", run_count: 3 }),
+  ].map((s) => [s.id, s]),
+);
+
 const logs = new Map<string, LogChunk[]>();
 const say = (id: string, data: string) => {
   const list = logs.get(id) ?? [];
@@ -101,6 +113,27 @@ export class MockApi extends Api {
     return d;
   };
   resize = async () => ({ ok: true });
+  schedules = async () => [...schedules.values()];
+  createSchedule = async (n: NewSchedule) => {
+    const first = n.kind === "at" ? Date.parse(n.expr) : Date.now() + 60 * min;
+    const s = schedule(`s-${next++}`, n.name ?? "Schedule", n.spec, n.kind, n.expr, { next_fire_ms: first });
+    schedules.set(s.id, s);
+    return s;
+  };
+  scheduleAction = async (id: string, action: "pause" | "resume" | "run-now") => {
+    const s = schedules.get(id)!;
+    const clear = { pending_since_ms: undefined, pending_reason: undefined };
+    if (action === "run-now") {
+      await this.submit(s.spec);
+      schedules.set(id, { ...s, ...clear, run_count: s.run_count + 1, last_fire_ms: Date.now() });
+    } else if (action === "pause") {
+      schedules.set(id, { ...s, ...clear, state: "paused", next_fire_ms: undefined });
+    } else {
+      schedules.set(id, { ...s, state: "active", next_fire_ms: Date.now() + 60 * min });
+    }
+    return schedules.get(id);
+  };
+  deleteSchedule = async (id: string) => schedules.delete(id);
   pairCode = async () => ({ code: "482913", expires_ms: Date.now() + 300_000 });
   events(onEvent: (e: MitoEvent) => void, onStatus: (live: boolean) => void) {
     listeners.add(onEvent);

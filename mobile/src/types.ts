@@ -104,6 +104,26 @@ export interface Job {
 
 export interface LogChunk { seq: number; stream: "stdout" | "stderr" | "system"; data: string; ts_ms: number }
 
+/** A saved job and when to run it. */
+export interface Schedule {
+  id: string;
+  name: string;
+  spec: JobSpec;
+  kind: "cron" | "every" | "at";
+  expr: string;
+  /** IANA zone the cron expression is read in. */
+  timezone: string;
+  state: "active" | "paused" | "done" | "expired";
+  next_fire_ms?: number;
+  last_fire_ms?: number;
+  run_count: number;
+  /** A run is due but held back, and why. */
+  pending_since_ms?: number;
+  pending_reason?: string;
+}
+
+export type NewSchedule = Pick<Schedule, "spec" | "kind" | "expr"> & { name?: string; timezone?: string };
+
 export type MitoEvent =
   | { type: "device"; device: DeviceView }
   | { type: "job"; job: Job }

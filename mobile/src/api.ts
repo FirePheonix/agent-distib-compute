@@ -1,5 +1,5 @@
 import { kvDel, kvGet, kvSet } from "./kv";
-import type { DeviceView, Job, JobSpec, LogChunk, MitoEvent } from "./types";
+import type { DeviceView, Job, JobSpec, LogChunk, MitoEvent, NewSchedule, Schedule } from "./types";
 
 export interface Session {
   url: string;
@@ -135,6 +135,11 @@ export class Api {
       pty: { cols: o.cols, rows: o.rows },
       ...(o.private ? { private: true } : {}),
     });
+  schedules = () => this.req<Schedule[]>("/api/schedules");
+  createSchedule = (s: NewSchedule) => this.req<Schedule>("/api/schedules", { method: "POST", body: JSON.stringify(s) });
+  scheduleAction = (id: string, action: "pause" | "resume" | "run-now") =>
+    this.req<unknown>(`/api/schedules/${id}/${action}`, { method: "POST", body: "{}" });
+  deleteSchedule = (id: string) => this.req<unknown>(`/api/schedules/${id}`, { method: "DELETE" });
   pairCode = () => this.req<{ code: string; expires_ms: number }>("/api/pair/code", { method: "POST", body: "{}" });
 
   /** Live events; reconnects until `close()` is called. */
