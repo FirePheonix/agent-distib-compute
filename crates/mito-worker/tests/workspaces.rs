@@ -6,7 +6,7 @@ use std::process::Command;
 use std::time::{Duration, Instant};
 
 use mito_coordinator::{Config, Coordinator, spawn_local};
-use mito_proto::{Job, JobSpec, JobState, WorkspaceSpec};
+use mito_proto::{Job, JobKind, JobSpec, JobState, WorkspaceSpec};
 use mito_worker::telemetry::{Policy, Simulation};
 use mito_worker::{WorkerConfig, WorkerHandle};
 use std::sync::Arc;
@@ -33,6 +33,26 @@ async fn wait(what: &str, mut ok: impl FnMut() -> bool) {
     }
 }
 
+/// A stand-in `claude`: puts its workspace's a.txt, changed, back. Asked to
+/// combine it keeps the line that is there and adds one; else it replaces it.
+fn agent(tmp: &Path) -> PathBuf {
+    if cfg!(windows) {
+        let p = tmp.join("claude.cmd");
+        // The prompt has newlines, which end a .cmd's arguments: the marker is in the file instead.
+        std::fs::write(&p, "@echo off\r\nfindstr /c:\"theirs\" web\\a.txt >nul && (echo and mine>> web\\a.txt) || (timeout /t 0 >nul 2>&1 & ping -n 4 127.0.0.1 >nul & echo mine> web\\a.txt)\r\n").unwrap();
+        p
+    } else {
+        let p = tmp.join("claude");
+        std::fs::write(&p, "#!/bin/sh\nif grep -q theirs web/a.txt; then echo and mine >> web/a.txt; else sleep 3; echo mine > web/a.txt; fi\n").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        p
+    }
+}
+
 async fn device(c: &Arc<Coordinator>, url: &str, tmp: &Path, name: &str) -> WorkerHandle {
     let mut cfg = WorkerConfig::new(tmp.join(name));
     cfg.coordinator = Some(url.into());
@@ -41,6 +61,8 @@ async fn device(c: &Arc<Coordinator>, url: &str, tmp: &Path, name: &str) -> Work
     cfg.device_id = Some(format!("dev-{name}"));
     cfg.reserve_mb = Some(0);
     cfg.docker = false;
+    cfg.check_sign_in = false;
+    cfg.agents = vec![("claude".into(), agent(tmp))];
     cfg.sim = Simulation { mem_mb: Some(4000), cpus: Some(4), ..Default::default() };
     cfg.policy = Policy { min_battery: 0.0, only_when_charging: false };
     let h = mito_worker::spawn(cfg);
@@ -116,4 +138,46 @@ async fn devices_work_on_copies_and_their_changes_come_back() {
     std::fs::write(root.join("web/later.txt"), "later").unwrap();
     let (job, log) = done(&c, on("phone", &format!("{cat} web{sep}later.txt"))).await;
     assert_eq!(job.state, JobState::Succeeded, "{log}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_workspace_on_auto_takes_changes_and_has_clashes_combined() {
+    let tmp = Tmp(std::env::temp_dir().join(format!("mito-wsp-auto-{}", mito_proto::new_id())));
+    let root = tmp.0.join("folder");
+    std::fs::create_dir_all(root.join("web")).unwrap();
+    std::fs::create_dir_all(tmp.0.join("main")).unwrap();
+    std::fs::write(root.join("web/a.txt"), "one\n").unwrap();
+    std::fs::write(root.join("MITO.md"), "---\nworkspace: shop\n---\n").unwrap();
+    let config = Config { admin_token: Some(TOKEN.into()), heartbeat_ms: 300, db_path: Some(tmp.0.join("main/mito.db")), ..Config::default() };
+    let (c, url) = spawn_local(config).await.unwrap();
+    c.workspaces.add(root.to_str().unwrap(), false).unwrap();
+    let _d = device(&c, &url, &tmp.0, "phone").await;
+    let read = |f: &str| std::fs::read_to_string(root.join(f)).unwrap_or_default();
+
+    // From before it was on: waits for the user, also afterwards.
+    let (old, _) = done(&c, on("phone", "echo old> old.txt")).await;
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    c.workspaces.set_auto("shop", true).unwrap();
+    let (job, _) = done(&c, on("phone", "echo hi> hi.txt")).await;
+    wait("the change", || read("hi.txt").starts_with("hi")).await;
+    let failed = done(&c, on("phone", "echo no> no.txt && exit 3")).await.0;
+    assert_eq!(failed.state, JobState::Failed);
+    c.workspaces.undo("shop", &job.id, c.changes(&job.id).unwrap().unwrap().patch.as_bytes()).unwrap();
+
+    // While an agent replaces a line, someone else changes that line.
+    let mut spec = on("phone", "");
+    spec.kind = JobKind::Agent { agent: "claude".into(), prompt: "make it mine".into(), args: vec![] };
+    let id = c.submit(spec).unwrap().id;
+    wait("the agent", || c.job(&id).unwrap().state == JobState::Running).await;
+    std::fs::write(root.join("web/a.txt"), "theirs\n").unwrap();
+    wait("both to be in", || read("web/a.txt").contains("theirs") && read("web/a.txt").contains("and mine")).await;
+    let note = |id: &str| c.workspaces.notes("shop").get(id).cloned();
+    wait("the note", || note(&id).is_some_and(|n| n.combining.is_none())).await;
+    assert!(note(&id).unwrap().text.contains("went in combined") && note(&id).unwrap().closed);
+    let by = c.workspace_changes("shop")[0].clone();
+    assert!(by.applied_ms.is_some() && by.title.starts_with("Combine with newer changes: ") && by.title.contains("make it mine"), "{by:?}");
+
+    // Undone stays undone, a failed job's files stay out, and the old one still waits.
+    assert!(!root.join("hi.txt").exists() && !root.join("no.txt").exists() && !root.join("old.txt").exists());
+    assert_eq!(c.workspace_changes("shop").iter().find(|x| x.job_id == old.id).unwrap().applied_ms, None);
 }
