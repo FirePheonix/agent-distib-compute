@@ -8,6 +8,7 @@ import { TERMINAL_KEYS, cleanPaste, lineParts } from "../terminalKeys.ts";
 import { keptMb, segments, SHARE_FLOOR_MB, summary } from "../memory.ts";
 import { deviceCode, needsSignIn, signInLink, signInScript } from "../signin.ts";
 import { fitFontSize } from "../termfit.ts";
+import { describe, toTiming, type When } from "../scheduleTime.ts";
 import { agentPrompt } from "../agentPrompt.ts";
 import { SLABS } from "../logoPaths.ts";
 import { begin, nextStep, overall, patch, pending, pick, resume, type Env, type Item } from "../setupQueue.ts";
@@ -192,5 +193,38 @@ assert.ok(claudeScript.includes("libatomic1"), "Node can't start without it in t
 assert.ok(claudeScript.trimEnd().endsWith("claude --version"));
 assert.equal(agentOption("aider"), undefined);
 assert.throws(() => installScript("aider" as never));
+
+// Schedules: what was picked becomes the coordinator's timing, and reads back in words.
+{
+  // Saturday 26 December 2026, from local parts, so any timezone agrees.
+  const now = new Date(2026, 11, 26, 20, 0);
+  const at = (...p: [number, number, number, number, number]) => ({ kind: "at", expr: new Date(...p).toISOString() });
+  const timing = (w: When, from = now) => toTiming(w, from);
+  assert.deepEqual(timing({ type: "in_an_hour" }), at(2026, 11, 26, 21, 0));
+  assert.deepEqual(timing({ type: "tonight" }), at(2026, 11, 26, 21, 0));
+  assert.deepEqual(timing({ type: "tonight" }, new Date(2026, 11, 26, 20, 55)), at(2026, 11, 26, 21, 0));
+  assert.deepEqual(timing({ type: "tonight" }, new Date(2026, 11, 26, 20, 56)), at(2026, 11, 27, 21, 0));
+  assert.deepEqual(timing({ type: "tomorrow" }, new Date(2026, 11, 31, 23, 0)), at(2027, 0, 1, 9, 0));
+  assert.deepEqual(timing({ type: "on", day: new Date(2026, 11, 28), time: "7:05" }), at(2026, 11, 28, 7, 5));
+  assert.deepEqual(timing({ type: "on", day: now, time: "19:00" }), { error: "That time has already passed." });
+  assert.deepEqual(timing({ type: "on", day: new Date(NaN), time: "19:00" }), { error: "Choose a day." });
+  for (const time of ["", "9", "24:00", "09:60", "soon"]) assert.deepEqual(timing({ type: "daily", time }), { error: "Enter a time like 09:00." });
+  assert.deepEqual(timing({ type: "daily", time: "21:00" }), { kind: "cron", expr: "0 21 * * *" });
+  assert.deepEqual(timing({ type: "weekdays", time: "09:00" }), { kind: "cron", expr: "0 9 * * 1-5" });
+  assert.deepEqual(timing({ type: "weekly", weekday: 0, time: "09:30" }), { kind: "cron", expr: "30 9 * * 0" });
+  assert.deepEqual(timing({ type: "every", interval: "6h" }), { kind: "every", expr: "6h" });
+
+  const words = (kind: string, expr: string) => describe({ kind, expr });
+  assert.equal(words("cron", "0 21 * * *"), "Every day at 21:00");
+  assert.equal(words("cron", "0 9 * * 1-5"), "Weekdays at 09:00");
+  assert.equal(words("cron", "0 9 * * 1"), "Mondays at 09:00");
+  assert.equal(words("cron", "0 9 * * 7"), "Sundays at 09:00");
+  assert.equal(words("cron", "*/5 * * * *"), "*/5 * * * *");
+  assert.equal(words("cron", "0 9 1 * *"), "0 9 1 * *");
+  assert.equal(words("every", "6h"), "Every 6 hours");
+  assert.equal(words("every", "1h"), "Every hour");
+  assert.equal(words("every", "30m"), "Every 30 minutes");
+  assert.equal(words("at", new Date(2026, 11, 27, 21, 0).toISOString()), "Once, 27 Dec at 21:00");
+}
 
 console.log("logic: ok");
