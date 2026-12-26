@@ -20,6 +20,7 @@ use std::time::Duration;
 use tokio::io::AsyncReadExt;
 use mito_proto::{ChangeSummary, JobChanges};
 
+use crate::linuxbox::BoxConfig;
 use crate::platform;
 
 /// Largest patch kept. Bigger ones are reported by their summary and stat.
@@ -37,20 +38,27 @@ pub struct Baseline {
     git_dir: PathBuf,
     tree: String,
     base: Option<String>,
+    /// The phone's Linux box, whose git does the work: the phone has none.
+    inside: Option<BoxConfig>,
 }
 
 impl Baseline {
     /// Record `ws`, a fresh clone, for job `job_id`.
-    pub async fn record(data_dir: &Path, job_id: &str, ws: &Path) -> Result<Baseline, String> {
-        // Safe to ask the clone itself: nothing but git has written to it yet.
-        let base = git(ws, &["rev-parse", "HEAD"], usize::MAX).await.ok().map(|o| String::from_utf8_lossy(&o).trim().to_string());
+    pub async fn record(data_dir: &Path, job_id: &str, ws: &Path, inside: Option<&BoxConfig>) -> Result<Baseline, String> {
         let git_dir = snapshots_dir(data_dir).join(job_id);
+        // Safe to ask the clone itself: nothing but git has written to it yet.
+        let base = run(host_or_box(inside, ws, &git_dir, ws, &["rev-parse", "HEAD"])?, "rev-parse", usize::MAX).await.ok().map(|o| String::from_utf8_lossy(&o).trim().to_string());
         if git_dir.exists() {
             let _ = tokio::fs::remove_dir_all(&git_dir).await;
         }
         tokio::fs::create_dir_all(&git_dir).await.map_err(|e| format!("cannot create {}: {e}", git_dir.display()))?;
-        git(&git_dir, &["init", "--quiet", "--bare", "."], usize::MAX).await?;
-        let b = Baseline { git_dir, tree: String::new(), base };
+        let b = Baseline { git_dir, tree: String::new(), base, inside: inside.cloned() };
+        run(host_or_box(inside, &b.git_dir, &b.git_dir, ws, &["init", "--quiet", "--bare", &b.record_path()])?, "init", usize::MAX).await?;
+        if inside.is_some() {
+            // proot stands in for hard links with files of its own.
+            let info = b.git_dir.join("info");
+            let _ = std::fs::create_dir_all(&info).and_then(|_| std::fs::write(info.join("exclude"), ".l2s.*\n"));
+        }
         b.snap(ws, &["add", "--all"], usize::MAX).await?;
         let tree = String::from_utf8_lossy(&b.snap(ws, &["write-tree"], usize::MAX).await?).trim().to_string();
         Ok(Baseline { tree, ..b })
@@ -97,12 +105,30 @@ impl Baseline {
 
     /// git on our own repository, with `ws` as its working tree.
     async fn snap(&self, ws: &Path, args: &[&str], limit: usize) -> Result<Vec<u8>, String> {
-        let git_dir = format!("--git-dir={}", self.git_dir.display());
-        let work_tree = format!("--work-tree={}", ws.display());
+        let git_dir = format!("--git-dir={}", self.record_path());
+        let work_tree = format!("--work-tree={}", if self.inside.is_some() { "/workspace".to_string() } else { ws.display().to_string() });
         let mut a: Vec<&str> = vec![&git_dir, &work_tree, "-c", "core.safecrlf=false", "-c", "core.quotepath=false", "-c", "core.fsmonitor=false"];
         a.extend_from_slice(args);
-        git(&self.git_dir, &a, limit).await
+        run(host_or_box(self.inside.as_ref(), &self.git_dir, &self.git_dir, ws, &a)?, args.first().copied().unwrap_or("git"), limit).await
     }
+
+    /// The record's path as the git that is run sees it.
+    fn record_path(&self) -> String {
+        if self.inside.is_some() { crate::linuxbox::RECORD.to_string() } else { self.git_dir.display().to_string() }
+    }
+}
+
+/// `git args`: the device's own, in `cwd`, or the box's, in the workspace.
+fn host_or_box(inside: Option<&BoxConfig>, cwd: &Path, record: &Path, ws: &Path, args: &[&str]) -> Result<tokio::process::Command, String> {
+    let Some(b) = inside else {
+        let mut c = tokio::process::Command::new("git");
+        c.args(args).current_dir(cwd);
+        return Ok(c);
+    };
+    let mut c = b.git_command(args, ws, record)?;
+    // The box's settings are the jobs' to write.
+    c.current_dir(ws).env("GIT_CONFIG_GLOBAL", "/dev/null");
+    Ok(c)
 }
 
 /// Files and lines from `git diff --numstat` (binary files count as a file).
@@ -118,11 +144,8 @@ fn summarize(numstat: &str) -> ChangeSummary {
 }
 
 /// Run git and return its output, reading at most `limit + 1` bytes of it.
-async fn git(cwd: &Path, args: &[&str], limit: usize) -> Result<Vec<u8>, String> {
-    let mut c = tokio::process::Command::new("git");
-    c.args(args)
-        .current_dir(cwd)
-        .stdin(Stdio::null())
+async fn run(mut c: tokio::process::Command, what: &str, limit: usize) -> Result<Vec<u8>, String> {
+    c.stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         // Only the user's own settings apply, never a repository's.
@@ -133,8 +156,7 @@ async fn git(cwd: &Path, args: &[&str], limit: usize) -> Result<Vec<u8>, String>
         .env_remove("GIT_INDEX_FILE")
         .kill_on_drop(true);
     platform::prepare(&mut c);
-    let what = args.iter().find(|a| !a.starts_with('-') && !a.contains('=')).copied().unwrap_or("git");
-    let run = async {
+    let work = async {
         let mut child = c.spawn().map_err(|e| format!("git is not available: {e}"))?;
         let mut out = Vec::new();
         let mut stdout = child.stdout.take().expect("piped");
@@ -158,7 +180,7 @@ async fn git(cwd: &Path, args: &[&str], limit: usize) -> Result<Vec<u8>, String>
         let status = child.wait().await.map_err(|e| e.to_string())?;
         if status.success() { Ok(out) } else { Err(format!("git {what} failed: {}", err.trim())) }
     };
-    match tokio::time::timeout(GIT_TIMEOUT, run).await {
+    match tokio::time::timeout(GIT_TIMEOUT, work).await {
         Ok(r) => r,
         Err(_) => Err(format!("git {what} timed out")),
     }
@@ -199,7 +221,7 @@ mod tests {
         sh(&src, &["commit", "-qm", "base"]);
         sh(&root, &["clone", "-q", "src", "ws"]);
 
-        let b = Baseline::record(&data, "job1", &ws).await.unwrap();
+        let b = Baseline::record(&data, "job1", &ws, None).await.unwrap();
         assert!(b.base.as_deref().is_some_and(|h| h.len() == 40));
 
         // The job: edits, deletes, adds, builds, commits, and plants a command
@@ -239,7 +261,7 @@ mod tests {
         std::fs::write(ws.join("a.txt"), "a\n").unwrap();
         sh(&ws, &["add", "-A"]);
         sh(&ws, &["commit", "-qm", "base"]);
-        let b = Baseline::record(&root.join("data"), "job2", &ws).await.unwrap();
+        let b = Baseline::record(&root.join("data"), "job2", &ws, None).await.unwrap();
         let c = b.collect(&ws).await.unwrap();
         assert!(c.summary.is_empty() && c.patch.is_empty(), "{c:?}");
         let _ = std::fs::remove_dir_all(&root);

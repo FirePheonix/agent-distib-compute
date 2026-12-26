@@ -7,7 +7,7 @@
 
 use std::path::{Path, PathBuf};
 
-use mito_proto::{JobKind, JobSpec};
+use mito_proto::{JobKind, JobSpec, WorkspaceSpec};
 use serde_json::json;
 
 /// What the coordinator gave this job, plus where it runs.
@@ -105,10 +105,9 @@ impl Cell {
 
     /// The job as this cell runs it: the brief added, and for claude and
     /// codex the MCP server passed as arguments. Other jobs are unchanged.
-    pub fn adjust(&self, mut spec: JobSpec, dir: &Path) -> JobSpec {
-        let JobKind::Agent { agent, prompt, args } = &mut spec.kind else { return spec };
+    pub fn adjust(&self, mut spec: JobSpec, dir: &Path, results: &str) -> JobSpec {
+        let JobKind::Agent { agent, args, .. } = &mut spec.kind else { return spec };
         let kind = agent.to_ascii_lowercase();
-        let brief = self.brief();
         let mut extra = Vec::new();
         if let Some(mito) = &self.mito {
             match kind.as_str() {
@@ -130,19 +129,13 @@ impl Cell {
                 _ => {}
             }
         }
-        if kind == "claude" {
-            extra.push("--append-system-prompt".to_string());
-            extra.push(brief);
-        } else {
-            *prompt = format!("{brief}\n\n---\n\nYour task:\n\n{prompt}");
-        }
         extra.append(args);
         *args = extra;
-        spec
+        tell(spec, self.brief(results))
     }
 
     /// What the agent is told about where it runs and how its work goes home.
-    pub fn brief(&self) -> String {
+    pub fn brief(&self, results: &str) -> String {
         let from = match &self.parent {
             Some(p) => format!("by job {p}"),
             None => "by the orchestrator".to_string(),
@@ -151,8 +144,7 @@ impl Cell {
         let mut s = format!(
             "You are a cell in a Mitochondria run: an agent started {from} on the device \"{}\", one of several devices working on the same run.\n\
              - Run: {run}. Your job id: {}.\n\
-             - Your final message is your result. It goes back to whoever started you, so make it complete and self-contained.\n\
-             - Changes in your workspace go home as a patch, which the orchestrator reviews and applies. Do not push, open pull requests or deploy unless your task says to.\n\
+             {results}\
              - Send work to another device only if your task asks for it.\n",
             self.device, self.job_id
         );
@@ -170,6 +162,46 @@ impl Cell {
         }
         s
     }
+}
+
+/// How this job's work gets back, so the agent picks the right way: edited
+/// files come home as a diff by themselves, anything else has to be said.
+/// `recorded`: the worker is keeping track of the workspace's changes.
+pub fn results_brief(workspace: &WorkspaceSpec, recorded: bool) -> String {
+    let how = match workspace {
+        WorkspaceSpec::Git { .. } if recorded => {
+            "- Decide which way your result goes back:\n  \
+               1. The task is to change something (code, docs, config, designs): edit the files. Everything you change, add or delete in the workspace goes back by itself as one diff, which is reviewed and applied. Don't paste the diff or whole files in your message; say briefly what you changed, why, and what to check.\n  \
+               2. The task wants an answer (a question, a review, research, a plan): change no files, and put the whole answer in your final message.\n\
+             - Leave no scratch files or reports in the workspace: they would be in the diff.\n"
+        }
+        WorkspaceSpec::Git { .. } => {
+            "- Your file changes can't be collected on this device. If the task changes files, end your final message with the output of `git diff` (after `git add -N .`), complete.\n"
+        }
+        WorkspaceSpec::Isolated => {
+            "- Your workspace starts empty and its files do not go back. Put everything that was asked for in your final message, the full contents of any files included.\n"
+        }
+        WorkspaceSpec::Path { .. } => {
+            "- You are in the user's own folder: what you change there is changed for real, so touch only what the task needs and say what you changed.\n"
+        }
+    };
+    format!(
+        "- Your final message is your result. It goes back to whoever started you, so make it complete and self-contained.\n\
+         {how}\
+         - Do not push, open pull requests or deploy unless your task says to.\n"
+    )
+}
+
+/// The agent job with `brief` added: to claude's system prompt, or in front of
+/// another agent's prompt.
+pub fn tell(mut spec: JobSpec, brief: String) -> JobSpec {
+    let JobKind::Agent { agent, prompt, args } = &mut spec.kind else { return spec };
+    if agent.eq_ignore_ascii_case("claude") {
+        args.splice(0..0, ["--append-system-prompt".to_string(), brief]);
+    } else {
+        *prompt = format!("{brief}\n\n---\n\nYour task:\n\n{prompt}");
+    }
+    spec
 }
 
 fn has_flag(args: &[String], flag: &str) -> bool {
@@ -220,7 +252,7 @@ mod tests {
 
     #[test]
     fn claude_gets_the_server_and_the_brief_as_flags_and_keeps_its_prompt() {
-        let (prompt, args) = parts(&cell(true).adjust(agent("claude"), Path::new("/d/cells/j1")));
+        let (prompt, args) = parts(&cell(true).adjust(agent("claude"), Path::new("/d/cells/j1"), "- RESULTS\n"));
         assert_eq!(prompt, "Write the README");
         let i = args.iter().position(|a| a == "--mcp-config").unwrap();
         assert!(args[i + 1].ends_with("claude-mcp.json"));
@@ -237,18 +269,18 @@ mod tests {
 
     #[test]
     fn other_agents_get_the_brief_before_their_task() {
-        let (prompt, args) = parts(&cell(true).adjust(agent("codex"), Path::new("/d/cells/j1")));
+        let (prompt, args) = parts(&cell(true).adjust(agent("codex"), Path::new("/d/cells/j1"), "- RESULTS\n"));
         assert!(prompt.starts_with("You are a cell") && prompt.ends_with("Write the README"));
         assert!(args.iter().any(|a| a.starts_with("mcp_servers.mito.command='")));
         assert!(args.iter().any(|a| a.starts_with("mcp_servers.mito.args=['mcp','--cell',")));
-        let (prompt, args) = parts(&cell(true).adjust(agent("gemini"), Path::new("/d/cells/j1")));
+        let (prompt, args) = parts(&cell(true).adjust(agent("gemini"), Path::new("/d/cells/j1"), "- RESULTS\n"));
         assert!(prompt.contains("Your task:"));
         assert_eq!(args, ["--model", "x"]);
     }
 
     #[test]
     fn without_mito_on_the_device_the_brief_says_so() {
-        let (_, args) = parts(&cell(false).adjust(agent("claude"), Path::new("/d")));
+        let (_, args) = parts(&cell(false).adjust(agent("claude"), Path::new("/d"), "- RESULTS\n"));
         assert!(!args.contains(&"--mcp-config".to_string()));
         let b = args.iter().position(|a| a == "--append-system-prompt").unwrap();
         assert!(args[b + 1].contains("not installed"));
@@ -257,7 +289,7 @@ mod tests {
     #[test]
     fn shell_jobs_are_left_alone() {
         let s = JobSpec::shell("make");
-        assert_eq!(cell(true).adjust(s.clone(), Path::new("/d")).kind, s.kind);
+        assert_eq!(cell(true).adjust(s.clone(), Path::new("/d"), "- RESULTS\n").kind, s.kind);
     }
 
     #[test]
@@ -280,5 +312,22 @@ mod tests {
         assert_eq!(vars["MITO_URL"], "http://10.0.0.2:7070");
         assert_eq!(vars["MITO_GROUP"], "mcp-laptop-1");
         assert!(vars["PATH"].starts_with(&*PathBuf::from("/opt/mito").to_string_lossy()));
+    }
+
+    #[test]
+    fn the_agent_is_told_the_way_its_work_really_goes_back() {
+        let git = WorkspaceSpec::Git { url: "https://x/y.git".into(), rev: None };
+        let diff = results_brief(&git, true);
+        assert!(diff.contains("goes back by itself as one diff") && diff.contains("change no files, and put the whole answer"), "{diff}");
+        // Nothing records the changes: they must be in the message, or they are lost.
+        assert!(results_brief(&git, false).contains("output of `git diff`"));
+        // No repository: files written there go nowhere.
+        assert!(results_brief(&WorkspaceSpec::Isolated, false).contains("files do not go back"));
+        assert!(results_brief(&WorkspaceSpec::Path { path: "/home/me".into() }, false).contains("changed for real"));
+
+        let (prompt, args) = parts(&tell(agent("claude"), "BRIEF".into()));
+        assert_eq!(&args[..2], ["--append-system-prompt", "BRIEF"]);
+        assert!(!prompt.contains("BRIEF"));
+        assert!(parts(&tell(agent("codex"), "BRIEF".into())).0.starts_with("BRIEF"));
     }
 }

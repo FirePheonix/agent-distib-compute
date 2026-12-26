@@ -592,8 +592,8 @@ async fn runs_coding_agents_with_their_cli_conventions() {
     // It runs as a cell: the mito tools wired in and a brief, the caller's own args after.
     // It may edit its own workspace too. cmd echoes quotes around some arguments.
     let plain = out.replace('"', "");
-    assert!(plain.contains("agent args: -p --allowedTools=Edit(./**) --mcp-config "), "{out}");
-    assert!(plain.contains("--allowedTools=mcp__mito --append-system-prompt "), "{out}");
+    assert!(plain.contains("agent args: -p --allowedTools=Edit(./**) --append-system-prompt "), "{out}");
+    assert!(plain.contains("--mcp-config ") && plain.contains("--allowedTools=mcp__mito"), "{out}");
     assert!(out.contains(&format!("Run: run-{}.", job.id)), "{out}");
     // cmd echoes the quotes around the prompt; a Unix shell has already taken them off.
     let prompt = if cfg!(windows) { "\"summarise the repo\"" } else { "summarise the repo" };

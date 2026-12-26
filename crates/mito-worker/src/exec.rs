@@ -186,7 +186,9 @@ pub async fn run(job_id: String, attempt: u32, spec: JobSpec, ctx: ExecCtx, mut 
 
     // Record the fresh clone before any job code runs, to report what the job changed.
     let baseline = if matches!(spec.workspace, WorkspaceSpec::Git { .. }) {
-        match crate::changes::Baseline::record(&ctx.data_dir, &job_id, &ws).await {
+        // In the box, its own git does it (the phone has none).
+        let inside = ctx.linux_box.as_ref().filter(|_| spec.backend == BackendKind::LinuxBox);
+        match crate::changes::Baseline::record(&ctx.data_dir, &job_id, &ws, inside).await {
             Ok(b) => Some(b),
             Err(e) => {
                 em.emit(Stream::System, format!("changes will not be recorded: {e}\n"));
@@ -197,17 +199,22 @@ pub async fn run(job_id: String, attempt: u32, spec: JobSpec, ctx: ExecCtx, mut 
         None
     };
 
+    let results = crate::cell::results_brief(&spec.workspace, baseline.is_some());
+
     // An agent job with a token runs as a cell: mito wired in, and the brief.
     let cell_dir = crate::cell::Cell::dir(&ctx.data_dir, &job_id);
     let mut cell_env = Vec::new();
     let spec = match (&ctx.cell, &spec.kind) {
-        // Its settings point at files and a mito on the phone, outside the box.
-        (Some(_), JobKind::Agent { .. }) if spec.backend == BackendKind::LinuxBox => spec,
+        // Its settings would point at files and a mito on the phone, outside the
+        // box, so it only hears how its work goes back.
+        (_, JobKind::Agent { .. }) if spec.backend == BackendKind::LinuxBox => {
+            crate::cell::tell(spec, format!("You were started by Mitochondria on another of the user's devices, and nobody is watching to answer questions.\n{results}"))
+        }
         (Some(cell), JobKind::Agent { agent, .. }) => match cell.prepare(&cell_dir, agent) {
             Ok(env) => {
                 cell_env = cell.env();
                 cell_env.extend(env);
-                cell.adjust(spec, &cell_dir)
+                cell.adjust(spec, &cell_dir, &results)
             }
             Err(e) => {
                 em.emit(Stream::System, format!("runs without mito: could not write its settings: {e}\n"));
