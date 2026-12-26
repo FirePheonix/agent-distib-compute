@@ -120,6 +120,9 @@ pub fn eligible(spec: &JobSpec, info: &DeviceInfo) -> Result<(), String> {
     if info.platform == Platform::Android && heavy_for_a_phone(spec, info) {
         return Err("coding agents and repository builds need the phone's Linux box (install it under This phone)".into());
     }
+    if spec.workspace.name().is_some() && !info.workspaces {
+        return Err("needs a newer Mitochondria to work in a workspace (update it there)".into());
+    }
     for need in &spec.placement.needs {
         if !info.toolchains.iter().any(|t| t.name.eq_ignore_ascii_case(need)) {
             return Err(format!("needs {}", need.to_ascii_lowercase()));
@@ -293,6 +296,7 @@ mod tests {
             remote_share: true,
             can_standby: false,
             toolchains: vec![],
+            workspaces: false,
         }
     }
 

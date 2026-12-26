@@ -55,6 +55,10 @@ pub fn router(c: Shared) -> Router {
         .route("/api/jobs/{id}/changes", get(changes))
         .route("/api/jobs/{id}/continue", post(continue_job))
         .route("/api/jobs/{id}/restart", post(restart_job))
+        .route("/api/jobs/{id}/apply", post(apply_changes))
+        .route("/api/workspaces", get(list_workspaces).post(add_workspace))
+        .route("/api/workspaces/{name}", axum::routing::delete(remove_workspace))
+        .route("/api/workspaces/{name}/changes", get(workspace_changes))
         .route("/api/runs", get(runs))
         .route("/api/runs/{run}", get(run_one))
         .route("/api/runs/{run}/heartbeat", post(run_heartbeat))
@@ -91,6 +95,7 @@ pub fn router(c: Shared) -> Router {
         .route("/api/health", get(health))
         .route("/api/pair", post(pair))
         .route("/ws/worker", get(worker_ws))
+        .route("/worker/workspaces/{name}", get(workspace_files))
         .route("/", get(dashboard))
         .route("/app.js", get(dashboard_js))
         .route("/app.css", get(dashboard_css))
@@ -345,6 +350,143 @@ async fn sessions(State(c): State<Shared>, Query(q): Query<SessionsQuery>) -> Js
 
 async fn spawn_agent(State(c): State<Shared>, Json(req): Json<AgentRequest>) -> ApiResult<mito_proto::Job> {
     c.submit(req.into_spec()).map(Json).map_err(bad)
+}
+
+// ----- workspaces -----------------------------------------------------------
+
+/// git on the disk, off the server's own threads.
+async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Result<T, ApiError> {
+    tokio::task::spawn_blocking(f).await.map_err(|e| ApiError(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))
+}
+
+/// The user's own folder is for the user, and the agent they talk to: an agent
+/// working in a job sends its changes back and leaves putting them in to them.
+fn not_from_a_job(caller: &Caller) -> Result<(), ApiError> {
+    match caller.job {
+        Some(_) => Err(ApiError(StatusCode::FORBIDDEN, "an agent in a job can't change the user's workspaces".into())),
+        None => Ok(()),
+    }
+}
+
+async fn list_workspaces(State(c): State<Shared>) -> ApiResult<Vec<mito_proto::Workspace>> {
+    blocking(move || {
+        let mut v = c.workspaces.list();
+        for w in &mut v {
+            w.waiting = c.workspace_changes(&w.name).iter().filter(|x| x.applied_ms.is_none()).count() as u32;
+        }
+        Json(v)
+    })
+    .await
+}
+
+#[derive(Deserialize)]
+struct NewWorkspace {
+    /// The folder, on the machine the coordinator runs on. It has a `MITO.md`.
+    path: String,
+    /// Write the `MITO.md` if there is none (admin only).
+    #[serde(default)]
+    create: bool,
+}
+
+async fn add_workspace(
+    State(c): State<Shared>,
+    axum::Extension(role): axum::Extension<Role>,
+    axum::Extension(caller): axum::Extension<Caller>,
+    Json(b): Json<NewWorkspace>,
+) -> ApiResult<serde_json::Value> {
+    not_from_a_job(&caller)?;
+    if b.create && role != Role::Admin {
+        return Err(ApiError(StatusCode::FORBIDDEN, "only the main computer can make a new workspace".into()));
+    }
+    let name = blocking(move || c.workspaces.add(&b.path, b.create)).await?.map_err(|e| bad(format!("{e:#}")))?;
+    Ok(Json(json!({ "name": name })))
+}
+
+async fn remove_workspace(
+    State(c): State<Shared>,
+    axum::Extension(caller): axum::Extension<Caller>,
+    Path(name): Path<String>,
+) -> ApiResult<serde_json::Value> {
+    not_from_a_job(&caller)?;
+    blocking(move || c.workspaces.remove(&name)).await?.map_err(|e| ApiError(StatusCode::NOT_FOUND, e.to_string()))?;
+    Ok(Json(json!({ "removed": true })))
+}
+
+async fn workspace_changes(State(c): State<Shared>, Path(name): Path<String>) -> ApiResult<Vec<mito_proto::WorkspaceChange>> {
+    if !c.workspaces.exists(&name) {
+        return Err(not_found("workspace"));
+    }
+    Ok(Json(c.workspace_changes(&name)))
+}
+
+#[derive(Deserialize, Default)]
+struct ApplyBody {
+    /// Only say whether it would work.
+    #[serde(default)]
+    check: bool,
+}
+
+/// Put what a job changed into its workspace's folder.
+async fn apply_changes(
+    State(c): State<Shared>,
+    axum::Extension(caller): axum::Extension<Caller>,
+    Path(id): Path<String>,
+    body: Option<Json<ApplyBody>>,
+) -> ApiResult<serde_json::Value> {
+    use crate::workspaces::ApplyError;
+    not_from_a_job(&caller)?;
+    let check = body.is_some_and(|b| b.check);
+    let job = c.job(&id).ok_or_else(|| not_found("job"))?;
+    let Some(name) = job.spec.workspace.name().map(str::to_string) else {
+        return Err(bad("this job didn't run in a workspace; bring its changes back with `mito apply` in the repository"));
+    };
+    if !check && c.workspaces.applied(&name).contains_key(&id) {
+        return Err(ApiError(StatusCode::CONFLICT, "these changes are already in the workspace".into()));
+    }
+    let ch = c.changes(&id).map_err(bad)?.ok_or_else(|| not_found("change record for this job"))?;
+    if ch.summary.too_large {
+        return Err(bad("the patch was too large to keep; the files stay with the job on its device for a day"));
+    }
+    if ch.summary.is_empty() {
+        return Err(bad("this job changed no files"));
+    }
+    let patch = patch_bytes(&ch)?;
+    let into = name.clone();
+    blocking(move || c.workspaces.apply(&into, &id, &patch, check)).await?.map_err(|e| match e {
+        ApplyError::Conflict(m) => ApiError(StatusCode::CONFLICT, m),
+        ApplyError::Other(e) => bad(format!("{e:#}")),
+    })?;
+    Ok(Json(json!({ "applied": !check, "workspace": name, "files": ch.summary.files, "stat": ch.stat })))
+}
+
+/// The patch as bytes, ready for `git apply`.
+fn patch_bytes(ch: &mito_proto::JobChanges) -> Result<Vec<u8>, ApiError> {
+    use base64::Engine;
+    match ch.base64 {
+        true => base64::engine::general_purpose::STANDARD.decode(&ch.patch).map_err(bad),
+        false => Ok(ch.patch.clone().into_bytes()),
+    }
+}
+
+#[derive(Deserialize)]
+struct FilesQuery {
+    job: String,
+    /// The snapshot the device already has.
+    have: Option<String>,
+}
+
+/// For workers: the workspace as it is now, for a job placed on one of them.
+async fn workspace_files(State(c): State<Shared>, Path(name): Path<String>, Query(q): Query<FilesQuery>, headers: HeaderMap) -> Result<Response, ApiError> {
+    let token = headers.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()).and_then(|v| v.strip_prefix("Bearer ")).unwrap_or("").trim().to_string();
+    if !matches!(c.token_role(&token), Some(Role::Worker | Role::Admin)) || c.is_standby_token(&token) || c.token_job(&token).is_some() {
+        return Err(ApiError(StatusCode::UNAUTHORIZED, "only a worker gets a workspace's files".into()));
+    }
+    if !c.job(&q.job).is_some_and(|j| j.state.is_active() && j.spec.workspace.name() == Some(&name)) {
+        return Err(ApiError(StatusCode::FORBIDDEN, "no job is running in this workspace".into()));
+    }
+    let (commit, bundle) = blocking(move || c.workspaces.bundle(&name, q.have.as_deref())).await?.map_err(|e| ApiError(StatusCode::CONFLICT, format!("{e:#}")))?;
+    let status = if bundle.is_some() { StatusCode::OK } else { StatusCode::NO_CONTENT };
+    Ok((status, [("x-mito-commit", commit)], bundle.unwrap_or_default()).into_response())
 }
 
 async fn job(State(c): State<Shared>, Path(id): Path<String>) -> ApiResult<mito_proto::Job> {
