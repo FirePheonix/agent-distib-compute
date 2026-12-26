@@ -6,6 +6,7 @@ mod install;
 mod mcp;
 mod monitor_cmd;
 mod schedule;
+mod workspace_cmd;
 
 use std::io::Write;
 
@@ -76,6 +77,9 @@ struct Place {
     /// Clone this git repository into the workspace first.
     #[arg(long)]
     repo: Option<String>,
+    /// Work on a copy of this workspace (see `mito workspace`); its changes come back as a diff.
+    #[arg(long, short, conflicts_with = "repo")]
+    workspace: Option<String>,
     /// Set an environment variable (KEY=VALUE, repeatable).
     #[arg(long = "env", short = 'e')]
     env: Vec<String>,
@@ -195,7 +199,8 @@ enum Cmd {
         #[arg(long)]
         stat: bool,
     },
-    /// Apply what a job changed to the git repository you are in.
+    /// Apply what a job changed: to its workspace's folder, or for a job with
+    /// --repo, to the git repository you are in.
     Apply {
         id: String,
         /// Only check that it would apply.
@@ -248,6 +253,12 @@ enum Cmd {
         /// (submit and watch jobs: a phone app, the CLI) or admin.
         #[arg(long, default_value = "worker")]
         role: String,
+    },
+    /// Workspaces: a folder of yours, with one or several projects, that every device works on.
+    #[command(visible_alias = "ws")]
+    Workspace {
+        #[command(subcommand)]
+        cmd: workspace_cmd::WorkspaceCmd,
     },
     /// Scheduled jobs: run a command or agent later, once or on a repeat.
     Schedule {
@@ -556,6 +567,7 @@ async fn dispatch(c: &Client, cmd: Cmd) -> Result<i32> {
             }
             Ok(0)
         }
+        Cmd::Workspace { cmd } => workspace_cmd::dispatch(c, cmd).await,
         Cmd::Schedule { cmd } => schedule::dispatch(c, cmd).await,
         Cmd::Mcp { action: None } => {
             mcp::serve(c.clone()).await?;
@@ -692,6 +704,8 @@ fn apply(spec: &mut JobSpec, p: &Place) -> Result<()> {
     spec.limits.max_mem_mb = p.max_mem;
     if let Some(url) = &p.repo {
         spec.workspace = WorkspaceSpec::Git { url: url.clone(), rev: None };
+    } else if let Some(name) = &p.workspace {
+        spec.workspace = WorkspaceSpec::named(name);
     }
     for kv in &p.env {
         let (k, v) = kv.split_once('=').ok_or_else(|| anyhow::anyhow!("--env expects KEY=VALUE"))?;

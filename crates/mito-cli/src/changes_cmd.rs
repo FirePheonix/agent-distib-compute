@@ -40,8 +40,20 @@ pub async fn diff(c: &Client, id: &str, stat: bool) -> Result<i32> {
     Ok(0)
 }
 
+/// Have the main machine put a job's changes into its workspace's folder.
+pub async fn into_workspace(c: &Client, id: &str, check: bool) -> Result<serde_json::Value> {
+    c.post(&format!("/api/jobs/{}/apply", enc(id)), &serde_json::json!({ "check": check })).await
+}
+
 /// `mito apply <id>`: apply the job's patch to the git repository here.
+/// (or, for a job in a workspace, to the workspace's folder on the main machine).
 pub async fn apply(c: &Client, id: &str, check: bool) -> Result<i32> {
+    if let Some(name) = c.job(id).await?.spec.workspace.name() {
+        let v = into_workspace(c, id, check).await?;
+        print!("{}", v["stat"].as_str().unwrap_or_default());
+        eprintln!("mito: {} job {id}'s changes {} the workspace {name}", if check { "can apply" } else { "applied" }, if check { "to" } else { "in" });
+        return Ok(0);
+    }
     let ch = fetch(c, id).await?;
     if ch.summary.is_empty() {
         eprintln!("mito: job {id} changed no files; nothing to apply");
