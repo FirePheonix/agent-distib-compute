@@ -322,7 +322,7 @@ function Choose({ dir, onGo, onSkip }: { dir: number; onGo: (c: Choice) => Promi
       }
     >
       <View style={{ gap: 10 }}>
-        <Rise i={2} dir={dir}><Choice1 on={c.box || boxThere} title={UBUNTU.title} sub={boxThere ? "Installed" : UBUNTU.sub} mark={<AgentMark size={34} />} onPress={() => tap("box")} fixed={boxThere} /></Rise>
+        <Rise i={2} dir={dir}><Choice1 on={c.box || boxThere} title={UBUNTU.title} sub={boxThere ? "Installed" : UBUNTU.sub} mark={<AgentMark agent="ubuntu" size={34} />} onPress={() => tap("box")} fixed={boxThere} /></Rise>
         {AGENT_OPTIONS.map((a, i) => {
           const there = have.has(a.kind);
           return (
@@ -414,7 +414,7 @@ function InstallRow({ item, sub, action }: { item: Item; sub: string; action: Re
   const now = active(item) && item.phase !== "waiting";
   return (
     <View style={[st.row, { backgroundColor: t.panel, borderColor: now ? t.border2 : t.border, opacity: item.phase === "waiting" ? 0.6 : 1 }]}>
-      <AgentMark agent={agent?.kind} size={34} />
+      <AgentMark agent={agent?.kind ?? "ubuntu"} size={34} />
       <View style={{ flex: 1 }}>
         <Text style={{ color: t.text, fontSize: 16, fontWeight: "600" }}>{agent?.title ?? UBUNTU.title}</Text>
         <Text style={{ color: item.phase === "failed" ? t.red : t.muted, fontSize: 13, lineHeight: 18 }}>{item.error && item.phase === "failed" ? item.error : sub}</Text>

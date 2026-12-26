@@ -8,7 +8,7 @@ import { useStore } from "../../store";
 import { dur, gb, mono, useTheme } from "../../theme";
 import { StorageCard } from "../../storage-card";
 import { AgentsCard } from "../../agents-card";
-import { Button, Dot, KV, MemoryBar } from "../../ui";
+import { AgentMark, Button, Dot, KV, MemoryBar } from "../../ui";
 import { MitoWorker } from "../../worker";
 
 const BATTERY_STEPS = [20, 30, 50] as const;
@@ -217,9 +217,10 @@ export default function ThisPhone() {
       {box?.supported ? (
         <View style={card}>
           <Text style={label}>Linux box</Text>
-          <Text style={{ color: t.text, fontSize: 15, marginBottom: 4 }}>
-            {box.installed ? "Installed" : "Run real Linux jobs on this phone"}
-          </Text>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 10, marginBottom: 8 }}>
+            <AgentMark agent="ubuntu" size={34} />
+            <Text style={{ color: t.text, fontSize: 15, flex: 1 }}>{box.installed ? "Ubuntu, installed" : "Run real Linux jobs on this phone"}</Text>
+          </View>
           <Text style={{ color: t.muted, fontSize: 13, lineHeight: 19 }}>
             {box.installed
               ? `Ubuntu with apt, npm, python and git. Takes ${boxMb === null ? "…" : `${boxMb} MB`}. Agents, terminals and repository jobs on this phone run in here.`

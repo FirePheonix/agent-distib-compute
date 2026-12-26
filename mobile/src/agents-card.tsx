@@ -8,7 +8,7 @@ import { statusLine, useSetup } from "./setup";
 import { active } from "./setupQueue";
 import { mono, useTheme } from "./theme";
 import type { DeviceView } from "./types";
-import { Button } from "./ui";
+import { AgentMark, Button } from "./ui";
 
 export function AgentsCard({ me, sharing, card, label }: { me: DeviceView | undefined; sharing: boolean; card: ViewStyle; label: object }) {
   const t = useTheme();
@@ -29,6 +29,7 @@ export function AgentsCard({ me, sharing, card, label }: { me: DeviceView | unde
           return (
             <View key={a.kind} style={{ gap: 8 }}>
               <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
+                <AgentMark agent={a.kind} size={34} />
                 <View style={{ flex: 1 }}>
                   <Text style={{ color: t.text, fontSize: 15, fontWeight: "600" }}>{a.title}</Text>
                   <Text style={{ color: out ? t.amber : t.muted, fontSize: 12.5 }}>
