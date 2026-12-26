@@ -178,7 +178,7 @@ fn tools() -> Value {
             "inputSchema": { "type": "object", "required": ["agent", "prompt"], "properties": with(json!({
                 "agent": { "type": "string" },
                 "prompt": { "type": "string" },
-                "repo": { "type": "string", "description": "Git URL to clone into the agent's workspace." },
+                "repo": { "type": "string", "description": "Git URL to clone into the agent's workspace. Pass it when the task changes files (its edits come back as a diff, see mito_diff) or has to read the code. Without it the workspace is empty and only the agent's final message comes back." },
                 "allow": allow,
                 "args": { "type": "array", "items": { "type": "string" }, "description": "Extra CLI arguments for the agent, e.g. [\"--model\", \"sonnet\"] to use a cheaper model for a small task." }
             })) }
