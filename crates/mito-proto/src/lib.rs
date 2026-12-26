@@ -18,6 +18,8 @@ pub mod agents;
 pub mod schedule;
 
 /// Bumped whenever a message changes incompatibly.
+pub mod workspace;
+
 pub const PROTOCOL_VERSION: u32 = 1;
 
 /// Default coordinator port (HTTP API, dashboard and worker WebSocket).
@@ -220,6 +222,9 @@ pub struct DeviceInfo {
     /// bare version number. Empty when the device keeps this to itself.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub toolchains: Vec<Toolchain>,
+    /// Whether it can work in a workspace (workers from 0.1.13 on).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub workspaces: bool,
 }
 
 /// A toolchain a device has: a name from the worker's fixed list and its version.
@@ -278,6 +283,65 @@ pub enum WorkspaceSpec {
     Git { url: String, #[serde(default)] rev: Option<String> },
     /// An existing directory on the device (only if the worker allows it).
     Path { path: String },
+}
+
+/// `Git` urls that start with this name a workspace: a folder on the main
+/// machine that the coordinator serves itself (see [`Workspace`]). Being a git
+/// source, everything that knows repositories, older apps included, works with it.
+pub const WORKSPACE_URL: &str = "mito:";
+
+impl WorkspaceSpec {
+    /// The workspace called `name`.
+    pub fn named(name: &str) -> WorkspaceSpec {
+        WorkspaceSpec::Git { url: format!("{WORKSPACE_URL}{name}"), rev: None }
+    }
+
+    /// The workspace's name, if this is one.
+    pub fn name(&self) -> Option<&str> {
+        match self {
+            WorkspaceSpec::Git { url, .. } => url.strip_prefix(WORKSPACE_URL),
+            _ => None,
+        }
+    }
+}
+
+/// Lowercase letters, digits and dashes: it becomes a folder name on every device.
+pub fn valid_workspace_name(name: &str) -> bool {
+    (1..=40).contains(&name.len())
+        && name.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        && !name.starts_with('-')
+}
+
+/// A folder on the main machine, with one or more projects, that jobs on every
+/// device work on.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Workspace {
+    pub name: String,
+    pub path: String,
+    /// The projects in it; empty when it is one project itself.
+    #[serde(default)]
+    pub projects: Vec<String>,
+    /// The folder (or its `MITO.md`) isn't there any more.
+    #[serde(default)]
+    pub missing: bool,
+    /// Finished jobs whose changes haven't been put into the folder.
+    #[serde(default)]
+    pub waiting: u32,
+}
+
+/// What one job changed in a workspace.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct WorkspaceChange {
+    pub job_id: JobId,
+    pub title: String,
+    #[serde(default)]
+    pub device: Option<String>,
+    #[serde(default)]
+    pub finished_ms: Option<i64>,
+    pub changes: ChangeSummary,
+    /// When its changes were put into the folder.
+    #[serde(default)]
+    pub applied_ms: Option<i64>,
 }
 
 /// Capacity the scheduler reserves on the chosen device for this job.
