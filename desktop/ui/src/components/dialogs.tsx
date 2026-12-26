@@ -1,11 +1,13 @@
-import { Play, Terminal } from "lucide-react";
+import { Play, Terminal, Timer } from "lucide-react";
 import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from "react";
-import { jobs as jobApi } from "../lib/api";
+import { jobs as jobApi, schedules as schedApi } from "../lib/api";
 import { AGENT_KINDS, agentName, gb } from "../lib/format";
 import { navigate } from "../lib/router";
+import { describe, toTiming, type Interval, type When } from "../lib/scheduleTime";
 import { useStore } from "../lib/store";
+import type { Device, JobSpec } from "../lib/types";
 import { AgentIcon } from "./AgentIcon";
-import { Button, Field, Input, Modal, Select, Textarea } from "./ui";
+import { Button, Field, Input, Modal, Segmented, Select, Textarea } from "./ui";
 import { CommandPalette } from "./CommandPalette";
 import { Shortcuts } from "./Shortcuts";
 import { SignIn } from "./SignIn";
@@ -17,6 +19,7 @@ interface ConfirmOpts { title: string; text: string; ok: string; onOk: () => Pro
 interface Dialogs {
   newSession: (o?: NewSessionOpts) => void;
   runCommand: (script?: string) => void;
+  newSchedule: () => void;
   palette: (initial?: string) => void;
   shortcuts: () => void;
   confirm: (o: ConfirmOpts) => void;
@@ -37,6 +40,7 @@ export const useDialogs = () => {
 type State =
   | { kind: "session"; o: NewSessionOpts }
   | { kind: "command"; script: string }
+  | { kind: "schedule" }
   | { kind: "palette"; q: string }
   | { kind: "shortcuts" }
   | { kind: "confirm"; o: ConfirmOpts }
@@ -50,6 +54,7 @@ export function DialogProvider({ children }: { children: ReactNode }) {
   const value = useMemo<Dialogs>(() => ({
     newSession: (o = {}) => setS({ kind: "session", o }),
     runCommand: (script = "") => setS({ kind: "command", script }),
+    newSchedule: () => setS({ kind: "schedule" }),
     palette: (initial = "") => setS((p) => (p?.kind === "palette" && p.q === initial ? null : { kind: "palette", q: initial })),
     shortcuts: () => setS({ kind: "shortcuts" }),
     confirm: (o) => setS({ kind: "confirm", o }),
@@ -62,6 +67,7 @@ export function DialogProvider({ children }: { children: ReactNode }) {
       {children}
       {s?.kind === "session" && <NewSession opts={s.o} onClose={close} />}
       {s?.kind === "command" && <RunCommand script={s.script} onClose={close} />}
+      {s?.kind === "schedule" && <NewSchedule onClose={close} />}
       {s?.kind === "palette" && <CommandPalette key={s.q} initial={s.q} onClose={close} />}
       {s?.kind === "shortcuts" && <Shortcuts onClose={close} />}
       {s?.kind === "confirm" && <Confirm o={s.o} onClose={close} />}
@@ -92,6 +98,24 @@ function useDeviceOptions() {
   return { online, agents };
 }
 
+function AgentPicker({ agents, online, value, onChange }: { agents: string[]; online: Device[]; value: string; onChange: (k: string) => void }) {
+  const installed = (k: string) => online.some((d) => d.info.agents.some((a) => a.kind === k));
+  return (
+    <div>
+      <span className="mb-1 block text-xs font-medium text-muted">Agent</span>
+      <div className="flex flex-wrap gap-1.5">
+        {agents.map((k) => (
+          <button key={k} type="button" aria-pressed={value === k} onClick={() => onChange(k)}
+            className={`inline-flex h-8 items-center gap-2 rounded-md border px-2.5 text-sm ${value === k ? "border-ink bg-hover font-medium" : "border-line-strong text-muted hover:bg-hover"}`}>
+            <AgentIcon agent={k} size={15} />{agentName(k)}
+            {!installed(k) && <span className="text-[10px] text-faint">not found</span>}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 function NewSession({ opts, onClose }: { opts: NewSessionOpts; onClose: () => void }) {
   const { fail, toast, refresh } = useStore();
   const { online, agents } = useDeviceOptions();
@@ -101,7 +125,6 @@ function NewSession({ opts, onClose }: { opts: NewSessionOpts; onClose: () => vo
   const [repo, setRepo] = useState("");
   const [timeout, setTimeoutSecs] = useState("1800");
   const [busy, setBusy] = useState(false);
-  const installed = (k: string) => online.some((d) => d.info.agents.some((a) => a.kind === k));
 
   const submit = async () => {
     if (!prompt.trim()) return;
@@ -122,18 +145,7 @@ function NewSession({ opts, onClose }: { opts: NewSessionOpts; onClose: () => vo
         <Button variant="primary" disabled={busy || !prompt.trim()} onClick={submit}><Play size={13} />Start</Button>
       </>}>
       <div className="space-y-4" onKeyDown={(e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) void submit(); }}>
-        <div>
-          <span className="mb-1 block text-xs font-medium text-muted">Agent</span>
-          <div className="flex flex-wrap gap-1.5">
-            {agents.map((k) => (
-              <button key={k} type="button" aria-pressed={agent === k} onClick={() => setAgent(k)}
-                className={`inline-flex h-8 items-center gap-2 rounded-md border px-2.5 text-sm ${agent === k ? "border-ink bg-hover font-medium" : "border-line-strong text-muted hover:bg-hover"}`}>
-                <AgentIcon agent={k} size={15} />{agentName(k)}
-                {!installed(k) && <span className="text-[10px] text-faint">not found</span>}
-              </button>
-            ))}
-          </div>
-        </div>
+        <AgentPicker agents={agents} online={online} value={agent} onChange={setAgent} />
         <Field label="Prompt">
           <Textarea value={prompt} onChange={(e) => setPrompt(e.target.value)} placeholder="Fix the failing tests and explain what was wrong" className="min-h-28" />
         </Field>
@@ -190,6 +202,138 @@ function RunCommand({ script: initial, onClose }: { script: string; onClose: () 
         <div className="grid grid-cols-2 gap-3">
           <Field label="Memory to reserve (MB)"><Input type="number" min={16} value={mem} onChange={(e) => setMem(e.target.value)} /></Field>
           <Field label="Time limit (seconds)"><Input type="number" min={1} value={timeout} onChange={(e) => setTimeoutSecs(e.target.value)} placeholder="none" /></Field>
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
+type Repeat = When["mode"];
+const REPEATS: { id: Repeat; label: string }[] = [
+  { id: "once", label: "Once" },
+  { id: "daily", label: "Every day" },
+  { id: "weekdays", label: "Weekdays" },
+  { id: "weekly", label: "Every week" },
+  { id: "every", label: "Repeat every" },
+];
+const INTERVALS: Interval[] = ["15m", "30m", "1h", "3h", "6h", "12h"];
+const WEEK = [1, 2, 3, 4, 5, 6, 0];
+const WEEKDAY = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+
+/** Tomorrow as a date input wants it, in local time. */
+function tomorrow() {
+  const d = new Date();
+  d.setDate(d.getDate() + 1);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+function NewSchedule({ onClose }: { onClose: () => void }) {
+  const { devices, fail, toast, reloadSchedules } = useStore();
+  const { online, agents } = useDeviceOptions();
+  const [what, setWhat] = useState<"agent" | "command">("agent");
+  const [agent, setAgent] = useState("claude");
+  const [prompt, setPrompt] = useState("");
+  const [script, setScript] = useState("");
+  const [repo, setRepo] = useState("");
+  const [device, setDevice] = useState("");
+  const [repeat, setRepeat] = useState<Repeat>("once");
+  const [once, setOnce] = useState<"hour" | "tonight" | "tomorrow" | "pick">("hour");
+  const [date, setDate] = useState(tomorrow);
+  const [time, setTime] = useState("09:00");
+  const [day, setDay] = useState(1);
+  const [interval, setIntervalExpr] = useState<Interval>("1h");
+  const [busy, setBusy] = useState(false);
+
+  const when: When =
+    repeat === "once" ? (once === "pick" ? { mode: "once", at: "pick", date, time } : { mode: "once", at: once })
+    : repeat === "every" ? { mode: "every", interval }
+    : repeat === "weekly" ? { mode: "weekly", day, time }
+    : { mode: repeat, time };
+  const timing = toTiming(when, new Date());
+  const text = (what === "agent" ? prompt : script).trim();
+
+  const submit = async () => {
+    // Worked out again: "in 1 hour" counts from now, not from when the dialog was drawn.
+    const t = toTiming(when, new Date());
+    if (busy || !text) return;
+    if ("error" in t) return fail(t.error);
+    setBusy(true);
+    // The coordinator stores this as it is, so an agent gets here what POST /api/agents
+    // would give it: its usual memory, and no silent second run if its device is lost.
+    const spec: JobSpec = {
+      kind: what === "agent" ? { type: "agent", agent, prompt: text, args: [] } : { type: "shell", script: text },
+      resources: { mem_mb: what === "command" ? 256 : agent === "claude" ? 768 : 512, cpu: 1 },
+      limits: {},
+      placement: device ? { device } : {},
+      workspace: repo.trim() ? { type: "git", url: repo.trim() } : { type: "isolated" },
+      ...(what === "agent" ? { max_retries: 0 } : {}),
+    };
+    const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    try {
+      await schedApi.create({ spec, ...t, ...(timezone ? { timezone } : {}) });
+      onClose();
+      toast("Schedule created");
+      navigate("schedules");
+      void reloadSchedules();
+    } catch (e) { fail(e); setBusy(false); }
+  };
+
+  return (
+    <Modal title="New schedule" onClose={onClose} width={560}
+      footer={<>
+        <Button onClick={onClose}>Cancel</Button>
+        <Button variant="primary" disabled={busy || !text || "error" in timing} onClick={submit}><Timer size={13} />Schedule</Button>
+      </>}>
+      <div className="space-y-4" onKeyDown={(e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) void submit(); }}>
+        <Segmented value={what} onChange={setWhat} options={[{ id: "agent", label: "Agent" }, { id: "command", label: "Command" }]} />
+        {what === "agent" ? (
+          <>
+            <AgentPicker agents={agents} online={online} value={agent} onChange={setAgent} />
+            <Field label="Prompt">
+              <Textarea value={prompt} onChange={(e) => setPrompt(e.target.value)} placeholder="Check for outdated dependencies and summarise them" className="min-h-28" />
+            </Field>
+          </>
+        ) : (
+          <Field label="Command"><Textarea className="font-mono" value={script} onChange={(e) => setScript(e.target.value)} placeholder="cargo test --release" spellCheck={false} /></Field>
+        )}
+        <Field label="Git repository (optional)"><Input value={repo} onChange={(e) => setRepo(e.target.value)} placeholder="https://github.com/you/app" spellCheck={false} /></Field>
+        <Field label="Device">
+          <Select value={device} onChange={(e) => setDevice(e.target.value)}>
+            <option value="">Automatic</option>
+            {devices.map((d) => <option key={d.info.device_id} value={d.info.device_id}>{d.info.name}{d.online ? "" : " (offline)"}</option>)}
+          </Select>
+        </Field>
+        <div>
+          <span className="mb-1 block text-xs font-medium text-muted">When</span>
+          <Segmented value={repeat} onChange={setRepeat} options={REPEATS} />
+          <div className="mt-2 grid grid-cols-2 gap-3">
+            {repeat === "once" && (
+              <Select aria-label="When to run" value={once} onChange={(e) => setOnce(e.target.value as typeof once)}>
+                <option value="hour">In 1 hour</option>
+                <option value="tonight">Tonight at 21:00</option>
+                <option value="tomorrow">Tomorrow at 09:00</option>
+                <option value="pick">Choose a day and time</option>
+              </Select>
+            )}
+            {repeat === "weekly" && (
+              <Select aria-label="Day of the week" value={day} onChange={(e) => setDay(Number(e.target.value))}>
+                {WEEK.map((n) => <option key={n} value={n}>{WEEKDAY[n]}</option>)}
+              </Select>
+            )}
+            {repeat === "every" && (
+              <Select aria-label="Interval" value={interval} onChange={(e) => setIntervalExpr(e.target.value as Interval)}>
+                {INTERVALS.map((i) => <option key={i} value={i}>{describe({ kind: "every", expr: i })}</option>)}
+              </Select>
+            )}
+            {repeat === "once" && once === "pick" && <span />}
+            {repeat === "once" && once === "pick" && <Input type="date" aria-label="Day" value={date} onChange={(e) => setDate(e.target.value)} />}
+            {(repeat === "daily" || repeat === "weekdays" || repeat === "weekly" || (repeat === "once" && once === "pick")) && (
+              <Input type="time" aria-label="Time" value={time} onChange={(e) => setTime(e.target.value)} />
+            )}
+          </div>
+          {"error" in timing
+            ? <span className="mt-1 block text-xs text-bad">{timing.error}</span>
+            : <span className="mt-1 block text-xs text-faint">{describe(timing)}</span>}
         </div>
       </div>
     </Modal>

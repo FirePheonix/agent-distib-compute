@@ -69,6 +69,7 @@ export function CommandPalette({ onClose, initial = "" }: { onClose: () => void;
     if (control) out.push(
       { id: "new-session", label: "New session", text: "new session agent start", icon: <Plus size={15} />, right: <Keys k={["N"]} />, run: () => d.newSession() },
       { id: "run-command", label: "Run a command", text: "run command shell", icon: <Terminal size={15} />, right: <Keys k={["C"]} />, run: () => d.runCommand() },
+      { id: "new-schedule", label: "New schedule", hint: "run later or on a repeat", text: "new schedule timer later repeat every cron", icon: <Timer size={15} />, run: () => d.newSchedule() },
       { id: "terminal", label: "Open a terminal", hint: "Claude Code, Codex or a shell on any device", text: "terminal open claude codex shell interactive", icon: <SquareTerminal size={15} />, right: <Keys k={["G", "T"]} />, run: () => navigate("terminals") },
     );
     if (app.is_admin) out.push({ id: "pair", label: "Add a device", hint: "get a one-time code", text: "add pair device phone code", icon: <Smartphone size={15} />, run: () => navigate("settings", "network") });
