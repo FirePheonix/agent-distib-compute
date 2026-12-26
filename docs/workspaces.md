@@ -20,6 +20,15 @@ In the apps: **Workspaces** on the computer, **Jobs → Workspaces** on the phon
 5. The diff goes back to the main computer and waits. Applying it changes the real folder: all of it, or nothing. Changes from several devices are merged; if the same lines changed, nothing is touched and it says so.
 6. The next job, on any device, starts from the folder with those changes in it.
 
+## Changes that apply themselves
+
+Off unless you turn it on, for each workspace: the switch next to it in the apps, or `mito workspace auto on`.
+
+- When a job succeeds, its changes go into the folder without waiting for you. Failed and cancelled jobs' changes still wait, and so does everything that finished before you turned it on.
+- If the same lines changed in the folder in the meantime, the folder isn't touched. For an agent's job, the same kind of agent gets the folder as it is now and the changes that didn't fit, and combines the two; that is one more agent run, with its usual cost. If its result clashes too, it waits for you with the reason next to it.
+- **Undo**, or `mito undo <job id>`, takes one job's changes out and keeps later ones. If later changes touched the same lines, it says so and changes nothing. What you undo doesn't come back by itself.
+- Two changes can merge and still not work together, so run your checks.
+
 ## MITO.md
 
 ```
