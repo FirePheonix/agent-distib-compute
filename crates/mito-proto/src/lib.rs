@@ -327,6 +327,9 @@ pub struct Workspace {
     /// Finished jobs whose changes haven't been put into the folder.
     #[serde(default)]
     pub waiting: u32,
+    /// Changes go into the folder by themselves when a job succeeds.
+    #[serde(default)]
+    pub auto: bool,
 }
 
 /// What one job changed in a workspace.
@@ -342,6 +345,13 @@ pub struct WorkspaceChange {
     /// When its changes were put into the folder.
     #[serde(default)]
     pub applied_ms: Option<i64>,
+    /// What else happened to them: undone, combined by another job, or why
+    /// they didn't go in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+    /// Nothing is left to decide about them (undone or combined).
+    #[serde(default)]
+    pub closed: bool,
 }
 
 /// Capacity the scheduler reserves on the chosen device for this job.
