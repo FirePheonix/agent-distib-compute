@@ -237,6 +237,18 @@ Claude Code gets it through `claude mcp add` (user scope); Codex in `~/.codex/co
 
 </details>
 
+### Workspaces
+
+Make a folder with your projects a workspace once, and every device can work on it. Each keeps its own copy and only fetches what changed, uncommitted work included; what an agent changes comes back as a diff you apply to the folder.
+
+```bash
+mito workspace init ~/projects                              # writes MITO.md, which every agent reads first
+mito agent claude "fix the login page" -w projects -d phone
+mito workspace changes && mito apply <job id>
+```
+
+More: [docs/workspaces.md](docs/workspaces.md).
+
 ## ⌨ The command line
 
 ```sh
