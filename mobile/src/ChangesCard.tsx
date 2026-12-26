@@ -30,9 +30,9 @@ export function ChangesCard({ job }: { job: Job }) {
 
   if (!job.changes || !files) return null;
   const lines = c && !c.base64 ? c.patch.split("\n") : [];
-  const apply = async () => {
+  const go = async (undo: boolean) => {
     setBusy(true);
-    try { await api!.applyChanges(job.id); setApplied(true); } catch (e) { Alert.alert("Could not apply", String(e)); }
+    try { await (undo ? api!.undoChanges(job.id) : api!.applyChanges(job.id)); setApplied(!undo); } catch (e) { Alert.alert(undo ? "Could not undo" : "Could not apply", String(e)); }
     setBusy(false);
   };
   return (
@@ -54,9 +54,14 @@ export function ChangesCard({ job }: { job: Job }) {
           </Text>
         </ScrollView>
       )}
-      {ws && applied === true ? <Text style={{ color: t.green, fontSize: 13 }}>In {ws} on your main computer.</Text> : null}
+      {ws && applied === true ? (
+        <View style={s.line}>
+          <Text style={{ color: t.green, fontSize: 13, flex: 1 }}>In {ws} on your main computer.</Text>
+          <Button title={busy ? "Undoing…" : "Undo"} disabled={busy} onPress={() => go(true)} />
+        </View>
+      ) : null}
       {ws && applied === false && !job.changes.too_large ? (
-        <View style={{ flexDirection: "row" }}><Button kind="primary" title={busy ? "Applying…" : `Apply to ${ws}`} disabled={busy} onPress={apply} /></View>
+        <View style={{ flexDirection: "row" }}><Button kind="primary" title={busy ? "Applying…" : `Apply to ${ws}`} disabled={busy} onPress={() => go(false)} /></View>
       ) : null}
     </View>
   );
